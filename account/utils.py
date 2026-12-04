@@ -1,5 +1,8 @@
 import uuid
 import random
+import secrets
+from datetime import timedelta
+from django.utils import timezone
 
 def generate_id():
   return uuid.uuid4
@@ -7,7 +10,11 @@ def generate_id():
 
 
 def generate_otp():
-  return str(random.randint(1000, 9999))
+    return str(secrets.randbelow(9000) + 1000)
+
+
+def otp_expiry():
+    return timezone.now() + timedelta(minutes=10)
 
 
 

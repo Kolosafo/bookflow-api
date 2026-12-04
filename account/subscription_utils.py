@@ -136,6 +136,9 @@ def subscription_limit_required(usage_type: str):
                     "status": "error",
                 }, status=status.HTTP_401_UNAUTHORIZED)
 
+            from .subscription_storage import expire_verified_subscription
+            expire_verified_subscription(user)
+
             try:
                 subscription = UserSubscriptionUsage.objects.get(user=user)
             except UserSubscriptionUsage.DoesNotExist:

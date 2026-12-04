@@ -1,6 +1,6 @@
 from django.db import models
 from django.contrib.auth.models import  AbstractUser, PermissionsMixin
-from .utils import generate_id
+from .utils import generate_id, otp_expiry
 from .managers import UserManager
 import markdown
 
@@ -47,6 +47,9 @@ class User(AbstractUser, PermissionsMixin):
     type = models.CharField(max_length=100, choices=user_types, default="user")
     is_apple_signin = models.BooleanField(default=False)
     apple_user_id = models.CharField(max_length=255, blank=True, null=True, unique=True)
+    google_user_id = models.CharField(max_length=255, blank=True, null=True, unique=True)
+    # Legacy activated sessions remain version0; verification revokes pending JWTs.
+    auth_version = models.PositiveIntegerField(default=0)
     
     # THIS IS THE KEY CHANGE - Use email as the login field
     USERNAME_FIELD = 'email'
@@ -80,6 +83,8 @@ class OTPService(models.Model):
     type =  models.CharField(max_length=100, choices=otp_service_type)
     email = models.CharField(max_length=255)
     otp = models.CharField(max_length=4)
+    expires_at = models.DateTimeField(default=otp_expiry)
+    attempts = models.PositiveSmallIntegerField(default=0)
 
     def __str__(self):
         return self.email

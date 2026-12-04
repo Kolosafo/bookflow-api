@@ -92,22 +92,28 @@ class BookAnalysisResponse(models.Model):
 # OTHER MODELS
 class UserExtractedBooks(models.Model):
     id = models.CharField(primary_key=True, default=generate_id(), editable=False, blank=True, max_length=100)
-    book_id = models.CharField(max_length=255, unique=True)
+    book_id = models.CharField(max_length=255)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_extracted_book')
     book_title = models.CharField(max_length=255)
     book_img = models.CharField(max_length=500, blank=True, null=True)
     book_author = models.CharField(max_length=255)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "book_id"], name="unique_user_extracted_book")]
+
     def __str__(self):
         return f"{self.book_title}"
     
 
 class BookmarkBook(models.Model):
     id = models.CharField(primary_key=True, default=generate_id(), editable=False, blank=True, max_length=100)
-    book_id = models.CharField(max_length=255, unique=True)
+    book_id = models.CharField(max_length=255)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='book_marked_books')
     book_img = models.CharField(max_length=500, blank=True, null=True)
     book_title = models.CharField(max_length=255)
     book_author = models.CharField(max_length=255)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "book_id"], name="unique_user_bookmark")]
+
     def __str__(self):
         return f"{self.book_title}"
     
@@ -154,7 +160,7 @@ class ChatHistory(models.Model):
 
 class VideoNotes(models.Model):
     id = models.CharField(primary_key=True, default=generate_id(), editable=False, blank=True, max_length=100)
-    video_id = models.CharField(max_length=255, unique=True)
+    video_id = models.CharField(max_length=255)
     has_notification = models.BooleanField(default=False)
     video_title = models.CharField(max_length=255)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_video_note')

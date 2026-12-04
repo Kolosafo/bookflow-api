@@ -1,7 +1,7 @@
 
 # Privacy Policy
 
-**Last updated: November 1, 2025**
+**Last updated: December 4, 2026**
 
 BookFlow (“we,” “our,” or “us”) is committed to protecting your privacy. This Privacy Policy explains how we collect, use, and safeguard your information when you use our mobile application and related services (collectively, the “App”).
 
@@ -29,11 +29,13 @@ We automatically collect certain information about how you use the app, such as:
 - Pages and features you access
 - Date and time of use
 
-c. AI Interaction Data
+**c. AI Interaction Data**
 
-When you use our AI-powered summarization or insight features, your queries and responses may be temporarily processed by our AI service providers to generate summaries and recommendations.
+BookFlow uses Google Gemini to generate AI book insights, search suggestions, chat answers, and video insights. When you choose one of these features, BookFlow sends the content needed for that request to Google: book titles and authors, search text, chat questions with the relevant book summary and insights, or a video you choose to upload. Your chat questions and uploaded videos may contain personal information. Avoid including sensitive information in AI requests.
 
-We do not sell or use this data to identify you personally.
+The updated app asks for your permission before using these AI features. You can withdraw that permission in Settings to stop future AI requests. You can continue browsing the catalogue and reading saved content without granting AI permission.
+
+Google processes AI requests under its own applicable terms, including the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms) and [Google Privacy Policy](https://policies.google.com/privacy). We do not promise that AI request data is only stored temporarily. AI answers may be inaccurate; check important information against the original source.
 
 ## 2. How We Use Your Information
 
@@ -53,7 +55,7 @@ Monitor usage and prevent fraud or misuse
 
 We may share your information with:
 
-Service Providers: Trusted partners who help us operate the app (e.g., hosting, analytics, or payment processors).
+Service Providers: Partners who help us operate the app, including hosting and payment processors. Google Gemini receives the AI request content described above when you choose an AI feature. Apple and RevenueCat process purchases and subscription status; BookFlow does not receive your full payment-card details.
 
 Legal Requirements: If required by law or to protect our rights and users’ safety.
 
@@ -62,7 +64,7 @@ We never sell, rent, or trade your personal data.
 ## 4. Data Retention
 
 We keep your information for as long as your account is active or as needed to provide the service.
-You can request account deletion at any time by contacting us at [insert your support email].
+You can delete your account from Settings in the app. You can also contact app.bookflow@yahoo.com for assistance with deletion or other privacy requests.
 
 ## 5. Data Security
 
@@ -79,11 +81,11 @@ Opt out of promotional communications
 
 Request a copy of your stored data
 
-To exercise these rights, please contact us at [insert your support email].
+To exercise these rights, please contact us at app.bookflow@yahoo.com.
 
 ## 7. Children’s Privacy
 
-BookFlow is not intended for children under 13. We do not knowingly collect personal data from children.
+BookFlow is intended for adults aged 18 and older. We do not knowingly collect personal data from anyone under 18.
 If we discover such data, we will delete it immediately.
 
 ## 8. Changes to This Privacy Policy

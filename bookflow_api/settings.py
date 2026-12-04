@@ -80,7 +80,7 @@ MIDDLEWARE = [
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'account.authentication.BookFlowJWTAuthentication',
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.LimitOffsetPagination',
     'PAGE_SIZE': 100
@@ -146,7 +146,7 @@ CORS_ALLOWED_ORIGINS = [
     # "http://127.0.0.1:19006",          # alternative localhost for Expo
 ]
 CORS_ORIGIN_ALLOW_ALL = False
-CORS_ALLOW_HEADERS = ['Content-Type', 'Authorization']
+CORS_ALLOW_HEADERS = ['Content-Type', 'Authorization', 'X-BookFlow-Auth-Version']
 CORS_ALLOW_METHODS = ['GET', 'POST', 'PATCH']
 WSGI_APPLICATION = "bookflow_api.wsgi.application"
 

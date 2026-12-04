@@ -4,12 +4,12 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from asgiref.sync import sync_to_async
 from django.contrib.auth.models import AnonymousUser
-from .models import BookAnalysisResponse, UserExtractedBooks
+from .models import BookAnalysisResponse
 from .serializers import BookAnalysisResponseSerializer
 from .gemini import generate_summary_keypoints
 from .save_summary import save_book_analysis
-from account.subscription_utils import update_subscription_usage
-from account.models import UserSubscriptionUsage
+from django.db import transaction
+from .summary_access import can_summarize, grant_summary_access
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class BookSummaryConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         # JWTAuthMiddleware already validated the token and set scope["user"]
         user = self.scope.get('user')
-        if not user or isinstance(user, AnonymousUser):
+        if not user or isinstance(user, AnonymousUser) or not user.is_active or user.status != 'activated':
             await self.close(code=4001)
             return
 
@@ -60,70 +60,71 @@ class BookSummaryConsumer(AsyncWebsocketConsumer):
             await self._send_error('Invalid JSON format')
             return
 
-        if data.get('type') == 'ping':
+        if isinstance(data, dict) and data.get('type') == 'ping':
             await self.send(text_data=json.dumps({'type': 'pong', 'status': 'success'}))
             return
 
+        if not isinstance(data, dict):
+            await self._send_error('Invalid summary request')
+            return
         book_id = data.get('book_id')
         book_title = data.get('title')
         book_author = data.get('author')
         book_img = data.get('img', '')
-
-        if not all([book_id, book_title, book_author]):
-            await self._send_error('Missing required fields: book_id, title, author')
+        required = [book_id, book_title, book_author]
+        if any(not isinstance(value, str) or not value.strip() or len(value) > 255 for value in required):
+            await self._send_error('Missing or invalid book_id, title, or author')
+            return
+        if not isinstance(book_img, str) or len(book_img) > 500:
+            await self._send_error('Invalid book image')
             return
 
-        # Check subscription limit before doing any work
-        has_quota = await self.check_summary_quota()
-        if not has_quota:
-            await self.send(text_data=json.dumps({
-                'type': 'error',
-                'message': 'UsageLimitReached',
-                'status': 'error',
-            }))
+        if not await database_sync_to_async(can_summarize)(self.user, book_id):
+            await self._send_error('UsageLimitReached')
             return
 
-        # Track extracted book & decrement usage
-        await self.track_extracted_book(book_id, book_title, book_author, book_img)
-        await sync_to_async(update_subscription_usage)(self.user, 'summaries')
-
-        # Return cached summary if it already exists
-        existing = await self.get_existing_summary(book_id)
-        if existing:
-            await self.send(text_data=json.dumps({
-                'type': 'summary_status',
-                'status': 'success',
-                'data': existing,
-            }))
-            return
-
-        # Emit pending
-        await self.send(text_data=json.dumps({
-            'type': 'summary_status',
-            'status': 'pending',
-            'message': 'Generating summary...',
-        }))
-
-        # Generate and save
-        try:
-            raw = await sync_to_async(generate_summary_keypoints)(book_title, book_author)
-            parsed = json.loads(raw)
-            await sync_to_async(save_book_analysis)(parsed, book_title, book_author, book_id)
-        except Exception as e:
-            logger.error(f"Summary generation failed: {e}", exc_info=True)
-            await self.send(text_data=json.dumps({
-                'type': 'summary_status',
-                'status': 'failed',
-                'message': 'Summary generation failed. Please try again.',
-            }))
-            return
-
-        # Fetch and return the saved summary
         saved = await self.get_existing_summary(book_id)
+        if not saved:
+            await self.send(text_data=json.dumps({
+                'type': 'summary_status', 'status': 'pending',
+                'message': 'Generating summary...',
+            }))
+            try:
+                # External AI calls never run while holding a database lock.
+                raw = await sync_to_async(generate_summary_keypoints)(book_title, book_author)
+                parsed = json.loads(raw)
+                page = parsed.get('one_page_summary') if isinstance(parsed, dict) else None
+                if not isinstance(page, dict) or not isinstance(page.get('key_principles'), list) or not page.get('core_message'):
+                    raise ValueError('Generated summary is incomplete')
+                await self.persist_summary(parsed, book_title, book_author, book_id)
+                saved = await self.get_existing_summary(book_id)
+            except Exception:
+                logger.exception('Summary generation or persistence failed')
+                # Another concurrent request may have saved the same shared book.
+                saved = await self.get_existing_summary(book_id)
+            if not saved:
+                await self.send(text_data=json.dumps({
+                    'type': 'summary_status', 'status': 'failed',
+                    'message': 'Summary generation failed. Please try again.',
+                }))
+                return
+
+        try:
+            permitted = await database_sync_to_async(grant_summary_access)(
+                self.user, book_id, book_title, book_author, book_img,
+            )
+        except Exception:
+            logger.exception('Summary library access could not be saved')
+            await self.send(text_data=json.dumps({
+                'type': 'summary_status', 'status': 'failed',
+                'message': 'Your summary could not be saved. Please try again.',
+            }))
+            return
+        if not permitted:
+            await self._send_error('UsageLimitReached')
+            return
         await self.send(text_data=json.dumps({
-            'type': 'summary_status',
-            'status': 'success',
-            'data': saved,
+            'type': 'summary_status', 'status': 'success', 'data': saved,
         }))
 
     async def _send_error(self, message):
@@ -134,14 +135,6 @@ class BookSummaryConsumer(AsyncWebsocketConsumer):
         }))
 
     @database_sync_to_async
-    def check_summary_quota(self):
-        try:
-            usage = UserSubscriptionUsage.objects.get(user=self.user)
-            return usage.summaries > 0
-        except UserSubscriptionUsage.DoesNotExist:
-            return False
-
-    @database_sync_to_async
     def get_existing_summary(self, book_id):
         try:
             book = BookAnalysisResponse.objects.get(book_id=book_id)
@@ -150,16 +143,12 @@ class BookSummaryConsumer(AsyncWebsocketConsumer):
             return None
 
     @database_sync_to_async
-    def track_extracted_book(self, book_id, book_title, book_author, book_img):
-        try:
-            UserExtractedBooks.objects.get_or_create(
-                user=self.user,
-                book_id=book_id,
-                defaults={
-                    'book_author': book_author,
-                    'book_title': book_title,
-                    'book_img': book_img,
-                }
-            )
-        except Exception as e:
-            logger.warning(f"Could not track extracted book: {e}")
+    def persist_summary(self, parsed, title, author, book_id):
+        # The legacy saver swallows its exceptions. Verify the parent row exists
+        # inside this transaction so partial child rows are rolled back on failure.
+        with transaction.atomic():
+            if BookAnalysisResponse.objects.filter(book_id=book_id).exists():
+                return
+            save_book_analysis(parsed, title, author, book_id)
+            if not BookAnalysisResponse.objects.filter(book_id=book_id).exists():
+                raise RuntimeError('The summary could not be saved')

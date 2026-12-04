@@ -17,6 +17,7 @@ from .serializers import (
     VideoNotesSerializer
 )
 from account.subscription_utils import update_subscription_usage, subscription_limit_required
+from .library_service import LibraryError, save_bookmark, save_library_note
 from .tasks import SCHEDULE_BOOK_SUMMARY, handle_search_book
 from django.views.decorators.cache import cache_page
 import os 
@@ -258,24 +259,10 @@ def get_50_books(request):
 @permission_classes([IsAuthenticated])
 def save_book_mark(request):
     try:
-        data = request.data
-        bookmark_book, created = BookmarkBook.objects.get_or_create(book_id=data['book_id'], book_title=data['book_title'], book_author=data['book_author'], book_img=data['book_img'], user=request.user)
-        serializer = BookmarkBookSerializer(bookmark_book)
-        return Response({   
-            "data": serializer.data, 
-            "message":"success",
-            "status": status.HTTP_200_OK,
-            }, status=status.HTTP_200_OK)
-            
-    except Exception as e:
-        return Response(
-            {
-                "message": f"Error loading books: {str(e)}",
-                "status": status.HTTP_400_BAD_REQUEST,
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
+        record, created = save_bookmark(request.user, request.data)
+        return Response({"data": BookmarkBookSerializer(record).data, "message": "success", "created": created, "status": status.HTTP_200_OK})
+    except LibraryError as error:
+        return Response({"message": str(error), "errors": error.code, "status": error.status}, status=error.status)
 
 
 @ratelimit(key='ip', rate='30/1d')
@@ -378,33 +365,12 @@ def delete_user_extracted_books(request):
 @ratelimit(key='ip', rate='40/60m')
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
-@subscription_limit_required('notes')
 def save_note(request):
     try:
-        data = request.data
-        try:
-            note_type = data['note_type']
-        except:
-            note_type = "note"
-        bookmark_book, created = Notes.objects.get_or_create(content=data['content'], title=data['title'], book_id=data['book_id'], book_title=data['book_title'], book_author=data['book_author'], note_type=note_type, user=request.user)
-        serializer = BookmarkBookSerializer(bookmark_book)
-        update_subscription_usage(request.user, "notes")
-        return Response({   
-            "data": serializer.data, 
-            "message":"success",
-            "status": status.HTTP_200_OK,
-            }, status=status.HTTP_200_OK)
-            
-    except Exception as e:
-        print("ERROR MSG: ", e)
-        return Response(
-            {
-                "message": f"Error loading books: {str(e)}",
-                "status": status.HTTP_400_BAD_REQUEST,
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
+        record, created = save_library_note(request.user, request.data)
+        return Response({"data": NotesSerializer(record).data, "message": "success", "created": created, "status": status.HTTP_200_OK})
+    except LibraryError as error:
+        return Response({"message": str(error), "errors": error.code, "status": error.status}, status=error.status)
 
 
 @ratelimit(key='ip', rate='30/1d')
@@ -569,24 +535,12 @@ def analyze_video_insight(request):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
-@subscription_limit_required("video_notes")
 def save_video_note(request):
-    """
-    POST: Save a new video note for the user.
-    """
-    data = request.data.copy()
-    data['user'] = request.user.id
-    # data['type'] = "video"
-    serializer = VideoNotesSerializer(data=data)
-    if serializer.is_valid():
-        serializer.save()
-        update_subscription_usage(request.user, "video_notes")
-        return Response({
-            "data": serializer.data,
-            "message": "Video note saved successfully",
-            "status": status.HTTP_201_CREATED
-        }, status=status.HTTP_201_CREATED)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        record, created = save_library_note(request.user, request.data, "video")
+        return Response({"data": VideoNotesSerializer(record).data, "message": "success", "created": created, "status": status.HTTP_200_OK})
+    except LibraryError as error:
+        return Response({"message": str(error), "errors": error.code, "status": error.status}, status=error.status)
 
 
 @api_view(['GET'])
