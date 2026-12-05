@@ -87,9 +87,13 @@ class TermsOfUsSerializer(serializers.ModelSerializer):
 
 
 class SupportSerializer(serializers.ModelSerializer):
+    email = serializers.EmailField(max_length=300)
+    message = serializers.CharField(allow_blank=False)
+
     class Meta:
         model = SupportMessage
         fields = ['id', 'email', 'message', 'isResolved']
+        read_only_fields = ['id', 'isResolved']
       
       
 

@@ -1,7 +1,7 @@
 from django.shortcuts import render
 from rest_framework.decorators import api_view, permission_classes, authentication_classes
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from rest_framework_simplejwt.views import TokenObtainPairView
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.response import Response
 from rest_framework import exceptions, status
@@ -20,30 +20,49 @@ from .emailFunc import send_verification_email, send_free_trial_email
 from .utils import generate_otp, generate_social_username
 from books.tasks import single_free_trial
 from .actions import save_otp, validate_otp
-from django.core.mail import send_mail
+from django.core.mail import send_mail, get_connection
 from django.conf import settings
 from .subscription_utils import getSubcriptionUsage, create_subscription, allowedUsage, update_all_usage_for_plan
+from .subscription_verification import VerificationError, verify_revenuecat, verify_paystack
+from .subscription_storage import apply_verified_subscription, expire_verified_subscription
 # from notification.models import UserNotification
 from django.db.models import Q
 import json
+import logging
 import os
 from pathlib import Path
 import time
 # from .helpers import send_notiifcation
 from django.views.decorators.cache import cache_page
 from django_ratelimit.decorators import ratelimit
+from django.db import IntegrityError, transaction
+from .auth_verification import (
+    IdentityConfigurationError, IdentityVerificationError,
+    verify_google_identity, verify_apple_identity, is_identity_jwt_format,
+)
+from .apple_revocation import AppleRevocationUnavailable, revoke_apple_authorization
 # from .scheduler import scheduler
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+logger = logging.getLogger(__name__)
 # Create your views here.
 
 
 
 @api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@ratelimit(key='ip', rate='10/m', method='POST', block=True)
 def register(request):
+    # The public legacy app expects usable access tokens before verification and
+    # cannot consume the replacement OTP session. Reject before creating a user.
+    if request.headers.get('X-BookFlow-Auth-Version') != '2':
+        return _app_update_required()
     data = request.data
             
-    email = data.get('email')
+    data = data.copy()
+    email = str(data.get('email', '')).strip().lower()
+    data['email'] = email
     username = data.get('username')
 
     if not username or not email:
@@ -67,7 +86,7 @@ def register(request):
             "status": status.HTTP_409_CONFLICT,
         }, status=status.HTTP_409_CONFLICT)
             
-    if data['password'] != data['password_confirm']:
+    if not data.get('password') or data.get('password') != data.get('password_confirm'):
         return Response({
             "errors": "Passwords do not match",
             "message": "Passwords do not match",
@@ -77,8 +96,6 @@ def register(request):
         serializer = SignUpSerializer(data=data)
         if serializer.is_valid(raise_exception=True):
             user = serializer.save()
-            refresh = RefreshToken.for_user(user)
-            access_token = str(refresh.access_token)
             create_subscription(user)
             
             # Email verification for traditional sign up
@@ -88,8 +105,6 @@ def register(request):
 
             user_serializer = UserSerializer(user)
             return Response({
-                "refresh": str(refresh), 
-                "access": access_token,
                 "data": user_serializer.data, 
                 "status": status.HTTP_201_CREATED
             })
@@ -110,7 +125,12 @@ def register(request):
 
 
 @api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@ratelimit(key='ip', rate='20/m', method='POST', block=True)
 def confirm_email(request):
+    if request.headers.get('X-BookFlow-Auth-Version') != '2':
+        return _app_update_required()
     user_email = request.data.get('email')
     otp = request.data.get('otp')
     
@@ -123,16 +143,13 @@ def confirm_email(request):
              return Response("User not found!", status=status.HTTP_404_NOT_FOUND)
              
         if not check_user.status == "not activated":
-            return Response({
-                "errors": None,
-                "message": "Email Already Confirmed",
-                "status": status.HTTP_200_OK,
-            })
+            return Response({"message": "Sign in with your email and password.", "errors": "AlreadyVerified"}, status=status.HTTP_400_BAD_REQUEST)
 
         otp_validation = validate_otp(user_email, otp, "email_verification")
         if not otp_validation:
             raise ValueError(f"Invalid OTP")
  
+        check_user.auth_version += 1
         check_user.status = "activated"
         check_user.save()
         single_free_trial(check_user)
@@ -141,7 +158,12 @@ def confirm_email(request):
     except Exception as E:
         return Response(str(E), status=status.HTTP_400_BAD_REQUEST)
 
+    refresh = RefreshToken.for_user(check_user)
+    refresh['auth_version'] = check_user.auth_version
     return Response({
+                "refresh": str(refresh),
+                "access": str(refresh.access_token),
+                "data": UserSerializer(check_user).data,
                 "errors": None,
                 "message": "success",
                 "status": status.HTTP_200_OK,
@@ -163,6 +185,7 @@ class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
         'subscription',
         'free_trail',
         'date_subscription_ends',
+        'auth_version',
     ]
     
     # Define which fields to include in JWT token claims (can be different from response)
@@ -205,6 +228,10 @@ class MyTokenObtainPairView(TokenObtainPairView):
             
             if not user:
                 raise Exception("User not found.")
+            if user.status == "not activated":
+                return Response({"message": "Verify your email to finish signing in.", "errors": "EmailVerificationRequired"}, status=status.HTTP_403_FORBIDDEN)
+            if not user.is_active or user.status != "activated":
+                raise Exception("This account is unavailable. Contact support.")
                 
             user_serializer = UserSerializer(user)
             
@@ -222,88 +249,105 @@ class MyTokenObtainPairView(TokenObtainPairView):
 
 
 @api_view(['POST'])
+@authentication_classes([])
 @permission_classes([AllowAny])
+@ratelimit(key='ip', rate='20/m', method='POST', block=True)
 def google_auth(request):
-    data = request.data
-    email = data.get('email')
-    if not email:
-        return Response({"message": "Email is required"}, status=status.HTTP_400_BAD_REQUEST)
-    
-    user = User.objects.filter(email=email).first()
-    new_user = False
-    
-    if not user:
-        new_user = True
-        username = generate_social_username()
-        # Ensure unique username
-        while User.objects.filter(username=username).exists():
-            username = generate_social_username()
-            
-        user = User.objects.create_user(
-            username=username,
-            email=email,
-            status="activated"
-        )
-        create_subscription(user)
-        # single_free_trial(user) # Optional, based on your logic
-    
-    refresh = RefreshToken.for_user(user)
-    user_serializer = UserSerializer(user)
-    
-    return Response({
-        "refresh": str(refresh),
-        "access": str(refresh.access_token),
-        "data": user_serializer.data,
-        "message": "Sign-in successful",
-        "newUser": new_user,
-        "status": status.HTTP_200_OK
-    }, status=status.HTTP_200_OK)
+    return _verified_social_sign_in(request, verify_google_identity)
 
 
 @api_view(['POST'])
+@authentication_classes([])
 @permission_classes([AllowAny])
+@ratelimit(key='ip', rate='20/m', method='POST', block=True)
 def apple_auth(request):
-    data = request.data
-    email = data.get('email')
-    apple_token = data.get('token')
-    
-    if not apple_token:
-        return Response({"message": "Apple token is required"}, status=status.HTTP_400_BAD_REQUEST)
-    
-    # Strictly search by Apple ID token
-    user = User.objects.filter(apple_user_id=apple_token).first()
-    
-    new_user = False
-    if not user:
-        new_user = True
-        username = generate_social_username()
-        while User.objects.filter(username=username).exists():
-            username = generate_social_username()
-        
-        # Ensure we satisfy UserManager which needs an email
-        actual_email = email if email else f"{apple_token}@apple.user"
-            
-        user = User.objects.create_user(
-            email=actual_email,
-            password=None,
-            username=username,
-            status="activated",
-            is_apple_signin=True,
-            apple_user_id=apple_token
-        )
-        create_subscription(user)
-    
-    refresh = RefreshToken.for_user(user)
-    user_serializer = UserSerializer(user)
-    
+    return _verified_social_sign_in(request, verify_apple_identity)
+
+
+def _app_update_required():
     return Response({
-        "refresh": str(refresh),
-        "access": str(refresh.access_token),
-        "data": user_serializer.data,
-        "message": "Sign-in successful",
-        "newUser": new_user,
-        "status": status.HTTP_200_OK
-    }, status=status.HTTP_200_OK)
+        "message": "Update BookFlow from the App Store, then try again. Your existing account is safe.",
+        "errors": "AppUpdateRequired",
+        "update_url": "https://apps.apple.com/app/id6754346251",
+    }, status=status.HTTP_426_UPGRADE_REQUIRED)
+
+
+def _verified_social_sign_in(request, verifier):
+    raw_token = request.data.get('token')
+    if not is_identity_jwt_format(raw_token):
+        # Legacy Apple user IDs and Google access tokens are not identity JWTs.
+        # Do not restore the former client-email/raw-ID authentication bypass.
+        return _app_update_required()
+    try:
+        identity = verifier(raw_token)
+    except IdentityConfigurationError:
+        return Response({"message": "This sign-in option is not configured. Please use email."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    except IdentityVerificationError:
+        return Response({"message": "Unable to verify your sign-in. Please try again."}, status=status.HTTP_401_UNAUTHORIZED)
+
+    identity_field = 'google_user_id' if identity.provider == 'google' else 'apple_user_id'
+    try:
+        with transaction.atomic():
+            user = User.objects.select_for_update().filter(**{identity_field: identity.subject}).first()
+            new_user = False
+            if not user and identity.email:
+                user = User.objects.select_for_update().filter(email__iexact=identity.email).first()
+                if user and getattr(user, identity_field) not in (None, '', identity.subject):
+                    return Response({"message": "Use the sign-in method already linked to this account."}, status=status.HTTP_409_CONFLICT)
+            if user and (not user.is_active or user.status not in ('activated', 'not activated')):
+                return Response({"message": "This account is unavailable. Contact support."}, status=status.HTTP_403_FORBIDDEN)
+            if not user:
+                if not identity.email:
+                    return Response({"message": "Share your email with Apple to create an account."}, status=status.HTTP_400_BAD_REQUEST)
+                username = generate_social_username()
+                while User.objects.filter(username=username).exists():
+                    username = generate_social_username()
+                user = User.objects.create_user(
+                    username=username, email=identity.email, password=None, status='activated',
+                    **{identity_field: identity.subject},
+                )
+                create_subscription(user)
+                new_user = True
+            setattr(user, identity_field, identity.subject)
+            if user.status == 'not activated':
+                user.auth_version += 1
+            user.status = 'activated'
+            if identity.provider == 'apple':
+                user.is_apple_signin = True
+            user.save()
+    except IntegrityError:
+        return Response({"message": "Unable to finish sign-in. Please try again."}, status=status.HTTP_409_CONFLICT)
+
+    refresh = RefreshToken.for_user(user)
+    refresh['auth_version'] = user.auth_version
+    return Response({
+        "refresh": str(refresh), "access": str(refresh.access_token),
+        "data": UserSerializer(user).data, "message": "Sign-in successful",
+        "newUser": new_user, "status": status.HTTP_200_OK,
+    })
+
+
+class BookFlowTokenRefreshSerializer(TokenRefreshSerializer):
+    def validate(self, attrs):
+        refresh = RefreshToken(attrs['refresh'])
+        user = User.objects.filter(id=refresh['user_id']).first()
+        if not user or not user.is_active or user.status != 'activated':
+            raise exceptions.AuthenticationFailed('Sign in again to continue.')
+        if refresh.get('auth_version', 0) != user.auth_version:
+            raise exceptions.AuthenticationFailed('Update BookFlow and sign in again to renew this session.')
+        return super().validate(attrs)
+
+
+class BookFlowTokenRefreshView(TokenRefreshView):
+    serializer_class = BookFlowTokenRefreshSerializer
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def current_account(request):
+    if request.user.status != 'activated':
+        return Response({"message": "Verify your email to continue."}, status=status.HTTP_403_FORBIDDEN)
+    return Response({"data": UserSerializer(request.user).data})
 
 
 @api_view(['POST'])
@@ -331,6 +375,9 @@ def update_username(request):
 
 
 @api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@ratelimit(key='ip', rate='5/m', method='POST', block=True)
 def resend_OTP(request):
     email = request.data.get('email')
     if not email:
@@ -359,6 +406,9 @@ def resend_OTP(request):
 
 
 @api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@ratelimit(key='ip', rate='5/m', method='POST', block=True)
 def forgot_password(request):
     try:
         email = request.data.get('email')
@@ -404,6 +454,9 @@ def forgot_password(request):
 
 
 @api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@ratelimit(key='ip', rate='20/m', method='POST', block=True)
 def password_reset(request):
     data = request.data
     email = data.get('email')
@@ -508,29 +561,9 @@ def update_user_interests(request):
 @authentication_classes([])
 @permission_classes([AllowAny])
 def biometric_login(request):
-    data= request.data
-    try:
-        user = User.objects.get(email = data['email'])
-        if(user.status == "blocked"):
-            raise Exception("account blocked")
-        refresh = RefreshToken.for_user(user)
-        access_token = str(refresh.access_token)
-        serializer = BioAuthSerializer(user)
-        return Response({
-                "refresh": str(refresh), 
-                "access": access_token,
-                "data": serializer.data,
-                "errors": None,
-                "message": "success",
-                "status": status.HTTP_200_OK,
-                }, status=status.HTTP_200_OK)
-    except Exception as e:
-        return Response({
-                "data": [],
-                "errors": str(e),
-                "message": "not found",
-                "status": status.HTTP_404_NOT_FOUND,
-                }, status=status.HTTP_404_NOT_FOUND)
+    # A local biometric prompt proves nothing to this server. The former
+    # email-only endpoint let callers mint tokens for any known email address.
+    return Response({"message": "Sign in with email, Google, or Apple."}, status=status.HTTP_410_GONE)
         
 
 
@@ -552,10 +585,11 @@ def load_pricing(request):
 
 @ratelimit(key='ip', rate='1000/1d')
 # @cache_page(60 * 60)
-@permission_classes([IsAuthenticated])
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def load_subscription_usage(request):
     user = request.user
+    expire_verified_subscription(user)
     get_user_obj = User.objects.get(id=user.id)
     subscription_usage = UserSubscriptionUsage.objects.get(user=user)
     usage = getSubcriptionUsage(
@@ -584,43 +618,37 @@ def load_subscription_usage(request):
 @permission_classes([IsAuthenticated])
 def subscribe(request):
     try:
-        user = request.user
-        data = request.data
-        get_user = User.objects.get(id=user.id)
-        SubscribeInApp.objects.update_or_create(
-            transactionRef=data['transactionRef'],
-            defaults={
-                'user': get_user,
-                'productId': data['productId'],
-                'status': data['status'],
-                'amount': data['amount'],
-                'data': data['data'],
-            }
-        )
-        get_user.subscription = data['type']
-        get_user.date_subscribed = timezone.now()
-        get_user.date_subscription_ends = timezone.now().date() + timezone.timedelta(days=30)
-        get_user.save()
-
-        # Reset usage counters to the new plan's limits
-        update_all_usage_for_plan(get_user, data['type'])
-        
-        return Response({   
+        provider = request.data.get("provider", "apple")
+        if provider == "apple":
+            verified = verify_revenuecat(str(request.user.id))
+        elif provider == "google":
+            verified = verify_revenuecat(str(request.user.id), expected_store="play_store")
+        elif provider == "paystack":
+            with open(BASE_DIR / "static" / "pricing.json") as source:
+                pricing = json.load(source)
+            verified = verify_paystack(str(request.user.id), request.user.email,
+                                       request.data.get("transactionRef"), pricing)
+        else:
+            raise VerificationError("This payment provider is not supported.", 400)
+        get_user = apply_verified_subscription(request.user.id, verified)
+        return Response({
             "data": {
                      "subscription": get_user.subscription,
                      "date_subscribed":get_user.date_subscribed,
-                     "date_subscription_ends": get_user.date_subscription_ends
-                     }, 
+                     "date_subscription_ends": verified.expires_at.isoformat(),
+                     },
             "message":"success",
             "status": status.HTTP_200_OK,
             }, status=status.HTTP_200_OK)
-    except Exception as E:
-        print("ERROR: ", E)
-        return Response({   
+    except VerificationError as error:
+        return Response({"data": None, "message": str(error), "status": error.status},
+                        status=error.status)
+    except Exception:
+        return Response({
             "data": None, 
-            "message":"error",
-            "status": status.HTTP_400_BAD_REQUEST,
-            }, status=status.HTTP_400_BAD_REQUEST)
+            "message":"We could not update your subscription. Please try restoring it shortly.",
+            "status": status.HTTP_503_SERVICE_UNAVAILABLE,
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         
  
  
@@ -629,12 +657,27 @@ def subscribe(request):
 @permission_classes([IsAuthenticated])
 def delete_account(request):
     data = request.data
-    DeleteAccount.objects.create(reason=data['reason'], additionalFeedback=data['additionalFeedback'])
     user = User.objects.get(id=request.user.id)
-    user.delete()
+    manual_apple_revoke = False
+    if user.apple_user_id or user.is_apple_signin:
+        try:
+            manual_apple_revoke = not revoke_apple_authorization(
+                data.get('appleAuthorizationCode'), data.get('appleIdentityToken'), user.apple_user_id,
+            )
+        except IdentityConfigurationError:
+            manual_apple_revoke = True
+        except IdentityVerificationError:
+            return Response({"message": "Verify with the Apple Account linked to BookFlow and try again."}, status=status.HTTP_400_BAD_REQUEST)
+        except AppleRevocationUnavailable:
+            # Apple TN3194 requires deletion even if token revocation is unavailable.
+            manual_apple_revoke = True
+    with transaction.atomic():
+        DeleteAccount.objects.create(reason=str(data.get('reason', '')), additionalFeedback=str(data.get('additionalFeedback', '')))
+        OTPService.objects.filter(email__iexact=user.email).delete()
+        user.delete()
     
     return Response({   
-        "data": None, 
+        "data": {"apple_revocation_required": manual_apple_revoke},
         "message":"account successfully deleted",
         "status": status.HTTP_200_OK,
         }, status=status.HTTP_200_OK)
@@ -644,57 +687,81 @@ def delete_account(request):
 @ratelimit(key='ip', rate='10/30m')
 @cache_page(60 * 60)
 @api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
 def get_legal(request):
     try:
-        policy = PrivacyPolicy.objects.filter(is_active=True).latest('created_at')
-        terms = TermsOfUse.objects.filter(is_active=True).latest('created_at')
-        privacy_serializer = PrivacyPolicySerializer(policy)
-        terms_serializer = TermsOfUsSerializer(terms)
+        from .legal_pages import policy_payload, SUPPORT_EMAIL
+        policy = PrivacyPolicy.objects.filter(is_active=True).order_by('-created_at').first()
+        terms = TermsOfUse.objects.filter(is_active=True).order_by('-created_at').first()
+        privacy_data = PrivacyPolicySerializer(policy).data if policy else policy_payload("privacy")
+        terms_data = TermsOfUsSerializer(terms).data if terms else policy_payload("terms")
+        for document in (privacy_data, terms_data):
+            for key in ("content", "content_html"):
+                if isinstance(document.get(key), str):
+                    document[key] = document[key].replace("[insert your support email]", SUPPORT_EMAIL)
         return Response({
             "data": {
-                "privacy": privacy_serializer.data,
-                "terms": terms_serializer.data
+                "privacy": privacy_data,
+                "terms": terms_data
                 },
             "message": "Privacy policy retrieved successfully",
             "status": status.HTTP_200_OK
         })
-    except PrivacyPolicy.DoesNotExist:
+    except (OSError, UnicodeError):
         return Response({
             "data": None,
-            "message": "Privacy policy not found",
-            "status": status.HTTP_404_NOT_FOUND
-        }, status=status.HTTP_404_NOT_FOUND)
+            "message": "Documents are temporarily unavailable. Please contact app.bookflow@yahoo.com.",
+            "status": status.HTTP_503_SERVICE_UNAVAILABLE
+        }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         
         
 
 @ratelimit(key='ip', rate='10/1d')
 @api_view(['POST'])
 def contact_support(request):
-    data = request.data
-    try:
-        serializer = SupportSerializer(data=data)
-        if serializer.is_valid(raise_exception=True):
-            serializer.save()
-            
-            send_mail("BookFlow Support", f"From: {data['email']} \nMessage: {data['message']}", settings.EMAIL_HOST_USER, [
-            "kolosafo@gmail.com"], fail_silently=False)
-            
-            send_mail("BookFlow Support", f"Thanks for contacting support, your message has been recieved! \nOne of our support members will get back to you shortly. \nRegards, BookFlow team", settings.EMAIL_HOST_USER, [
-                data['email']], fail_silently=False)
-
-            return Response({
-                    "data": None,
-                    "errors": False,
-                    "message": "success",
-                    "status": status.HTTP_200_OK,
-                    }, status=status.HTTP_200_OK)
-    except Exception as e:
+    serializer = SupportSerializer(data=request.data)
+    if not serializer.is_valid():
         return Response({
-                "data": [],
-                "errors": str(e),
-                "message": "not found",
-                "status": status.HTTP_400_BAD_REQUEST,
-                }, status=status.HTTP_400_BAD_REQUEST)
+            "data": None, "errors": serializer.errors,
+            "message": "Enter a valid email address and a message.",
+            "status": status.HTTP_400_BAD_REQUEST,
+        }, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        report = serializer.save()
+    except Exception as error:
+        logger.warning("BookFlow support report could not be saved", extra={
+            "event": "support_save_failed", "exception_type": type(error).__name__,
+        })
+        return Response({
+            "data": None, "errors": True,
+            "message": "We could not save your message. Please try again.",
+            "status": status.HTTP_503_SERVICE_UNAVAILABLE,
+        }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    # Receipt is durable before delivery is attempted. A mail outage must not
+    # report a failed submission and encourage duplicate reports on retry.
+    deliveries = [
+        ("staff", ["kolosafo@gmail.com"], f"From: {report.email}\nMessage: {report.message}"),
+        ("confirmation", [report.email], "Thanks for contacting BookFlow support. Your message has been received."),
+    ]
+    for channel, recipients, body in deliveries:
+        try:
+            # Limit this support connection's blocking socket operations only.
+            # This is not an end-to-end HTTP deadline or an OTP setting change.
+            connection = get_connection(timeout=5)
+            send_mail("BookFlow Support", body, settings.EMAIL_HOST_USER, recipients,
+                      fail_silently=False, connection=connection)
+        except Exception as error:
+            # No address, report text, provider error, or traceback in logs.
+            logger.warning("BookFlow support email delivery failed", extra={
+                "event": "support_email_failed", "delivery_channel": channel,
+                "exception_type": type(error).__name__,
+            })
+    return Response({
+        "data": None, "errors": False, "message": "success",
+        "status": status.HTTP_200_OK,
+    }, status=status.HTTP_200_OK)
         
         
 

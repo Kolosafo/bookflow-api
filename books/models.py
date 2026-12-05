@@ -1,6 +1,7 @@
 from django.db import models
 from account.utils import generate_id
 from account.models import User
+import uuid
 
 class ThemeCategory(models.TextChoices):
     MINDSET = "mindset", "Mindset"
@@ -92,22 +93,28 @@ class BookAnalysisResponse(models.Model):
 # OTHER MODELS
 class UserExtractedBooks(models.Model):
     id = models.CharField(primary_key=True, default=generate_id(), editable=False, blank=True, max_length=100)
-    book_id = models.CharField(max_length=255, unique=True)
+    book_id = models.CharField(max_length=255)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_extracted_book')
     book_title = models.CharField(max_length=255)
     book_img = models.CharField(max_length=500, blank=True, null=True)
     book_author = models.CharField(max_length=255)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "book_id"], name="unique_user_extracted_book")]
+
     def __str__(self):
         return f"{self.book_title}"
     
 
 class BookmarkBook(models.Model):
     id = models.CharField(primary_key=True, default=generate_id(), editable=False, blank=True, max_length=100)
-    book_id = models.CharField(max_length=255, unique=True)
+    book_id = models.CharField(max_length=255)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='book_marked_books')
     book_img = models.CharField(max_length=500, blank=True, null=True)
     book_title = models.CharField(max_length=255)
     book_author = models.CharField(max_length=255)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "book_id"], name="unique_user_bookmark")]
+
     def __str__(self):
         return f"{self.book_title}"
     
@@ -154,7 +161,7 @@ class ChatHistory(models.Model):
 
 class VideoNotes(models.Model):
     id = models.CharField(primary_key=True, default=generate_id(), editable=False, blank=True, max_length=100)
-    video_id = models.CharField(max_length=255, unique=True)
+    video_id = models.CharField(max_length=255)
     has_notification = models.BooleanField(default=False)
     video_title = models.CharField(max_length=255)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='user_video_note')
@@ -181,3 +188,47 @@ class ExtractVideoInsights(models.Model):
 
     def __str__(self):
         return f"Extracted video insights for {self.videoTitle} by {self.user.email}"
+
+
+class ReadingGoal(models.Model):
+    """One yearly target. Progress always comes from BookCompletion rows."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reading_goals")
+    year = models.PositiveSmallIntegerField()
+    target_count = models.PositiveSmallIntegerField()
+    milestones_reached = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "year"], name="unique_user_reading_goal_year"),
+            models.CheckConstraint(check=models.Q(target_count__gte=1, target_count__lte=365), name="reading_goal_target_1_365"),
+            models.CheckConstraint(check=models.Q(year__gte=1900, year__lte=9999), name="reading_goal_valid_year"),
+        ]
+
+
+class BookCompletion(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="book_completions")
+    # Book IDs come from the shared summary service rather than a local FK.
+    book_id = models.CharField(max_length=255)
+    book_title = models.CharField(max_length=255)
+    book_author = models.CharField(max_length=255, blank=True)
+    goal_year = models.PositiveSmallIntegerField()
+    completed_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "book_id", "goal_year"], name="unique_user_book_completion_year"),
+            models.CheckConstraint(check=models.Q(goal_year__gte=1900, goal_year__lte=9999), name="book_completion_valid_year"),
+        ]
+        indexes = [models.Index(fields=["user", "goal_year", "-completed_at"], name="completion_user_year_date")]
+        ordering = ["-completed_at", "-created_at"]
+
+
+class ReadingGoalProfile(models.Model):
+    """Lifetime review trigger survives undoing the first finished book."""
+    user = models.OneToOneField(User, on_delete=models.CASCADE, primary_key=True, related_name="reading_goal_profile")
+    first_finished_at = models.DateTimeField(null=True, blank=True)

@@ -9,9 +9,8 @@
     "features": [
       "1 Book Summary",
       "3 Smart Searches",
-      "3 Video Extractions",
-      "3 Video Notes",
-      "2 Video Reminders"
+      "3 Saved Notes",
+      "2 Reminders"
     ],
     "buttonText": "Free Plan",
     "isPopular": false
@@ -27,9 +26,8 @@
     "features": [
       "10 Book Summaries",
       "10 Smart Searches",
-      "10 Video Extractions",
-      "10 Video Notes",
-      "9 Video Reminders"
+      "25 Saved Notes",
+      "10 Reminders"
     ],
     "buttonText": "Basic to Premium",
     "isPopular": false
@@ -45,9 +43,8 @@
     "features": [
       "25 Book Summaries",
       "25 Smart Searches",
-      "25 Video Extractions",
-      "25 Video Notes",
-      "25 Video Reminders"
+      "50 Saved Notes",
+      "20 Reminders"
     ],
     "buttonText": "Upgrade to Premium",
     "isPopular": true
@@ -63,9 +60,8 @@
     "features": [
       "60 Book Summaries",
       "70 Smart Searches",
-      "60 Video Extractions",
-      "25 Video Notes",
-      "25 Video Reminders"
+      "150 Saved Notes",
+      "150 Reminders"
     ],
     "buttonText": "Upgrade to Premium",
     "isPopular": false

@@ -4,8 +4,9 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
-from rest_framework_simplejwt.tokens import UntypedToken
+from rest_framework_simplejwt.tokens import AccessToken
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from urllib.parse import parse_qs
 from ..models import ChatHistory
 from .main import generate_ai_chat
 
@@ -52,34 +53,19 @@ class BookChatConsumer(AsyncWebsocketConsumer):
 
     async def connect(self):
         """Handle WebSocket connection"""
-        # Get token from query string
-        query_string = self.scope.get('query_string', b'').decode()
-        token = None
-
-        # Parse query string for token
-        for param in query_string.split('&'):
-            if param.startswith('token='):
-                token = param.split('=', 1)[1]
-                break
-
-        if not token:
-            logger.warning("WebSocket connection attempted without token")
-            await self.close(code=4001)
-            return
-
-        # Authenticate user
         try:
-            validated_token = UntypedToken(token)
-            user_id = validated_token.get('user_id')
-            self.user = await self.get_user(user_id)
-
-            if not self.user:
-                logger.warning(f"User not found for user_id: {user_id}")
+            query = parse_qs(self.scope.get('query_string', b'').decode())
+            token = (query.get('token') or [None])[0]
+            if not token:
+                await self.close(code=4001)
+                return
+            validated_token = AccessToken(token)
+            self.user = await self.get_user(validated_token.get('user_id'))
+            if (not self.user or not self.user.is_active or self.user.status != "activated"
+                    or validated_token.get("auth_version", 0) != self.user.auth_version):
                 await self.close(code=4002)
                 return
-
-        except (InvalidToken, TokenError) as e:
-            logger.warning(f"Invalid token: {e}")
+        except (InvalidToken, TokenError, UnicodeDecodeError, ValueError):
             await self.close(code=4003)
             return
 

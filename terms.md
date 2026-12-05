@@ -1,6 +1,6 @@
 # Terms of Use
 
-**Last updated:** November 1, 2025
+**Last updated:** December 4, 2026
 
 Welcome to **BookFlow** (“we,” “our,” or “us”). These Terms of Use (“Terms”) govern your access to and use of our mobile application, website, and related services (collectively, the “App”).  
 
@@ -10,7 +10,7 @@ By downloading, accessing, or using BookFlow, you agree to be bound by these Ter
 
 ## 1. Use of the App
 
-You must be at least 13 years old to use BookFlow.  
+You must be at least 18 years old to use BookFlow.  
 You agree to use the App only for lawful purposes and in compliance with all applicable laws and regulations.
 
 You also agree **not** to:

@@ -1,4 +1,4 @@
-from .AI_MODELS import GEMINI_CLIENT
+from .AI_MODELS import GEMINI_CLIENT, GEMINI_MODEL
 from .prompts.keypoints_prompt import keypoints_prompt, main_prompt
 from .prompts.book_seach_prompt import search_main_prompt, book_search_prompt
 from .summary_response_format import BookAnalysisResponse
@@ -32,7 +32,7 @@ def add_content(book_title, author):
 
 def generate_summary_keypoints(book_title, author):
     response = GEMINI_CLIENT.models.generate_content(
-        model="gemini-2.5-flash",
+        model=GEMINI_MODEL,
         contents=add_content(book_title, author),
         config={
         "response_mime_type": "application/json",
@@ -69,7 +69,7 @@ def add_book_search_content(book_title, author=None):
 
 def generate_book_search(book_title, author):
     response = GEMINI_CLIENT.models.generate_content(
-        model="gemini-2.5-flash",
+        model=GEMINI_MODEL,
         contents=add_book_search_content(book_title, author),
         config={
         "response_mime_type": "application/json",
@@ -109,7 +109,7 @@ def add_summary_keyinsights_content(book_title, author=None):
 
 def generate_book_insight(book_title, author):
     response = GEMINI_CLIENT.models.generate_content(
-        model="gemini-2.5-flash",
+        model=GEMINI_MODEL,
         contents=add_summary_keyinsights_content(book_title, author),
         config={
         "response_mime_type": "application/json",
@@ -155,7 +155,7 @@ def generate_book_rio(book_title, reader_goal, reader_challenge, available_time,
     Generate Book ROI (Return on Investment) analysis
     """
     response = GEMINI_CLIENT.models.generate_content(
-        model="gemini-2.5-flash",
+        model=GEMINI_MODEL,
         contents=add_book_rio_input(book_title, reader_goal, reader_challenge, available_time, author),
         config={
             "response_mime_type": "application/json",
@@ -209,7 +209,7 @@ def generate_video_insights(video_path):
 
         # Generate Content
         response = GEMINI_CLIENT.models.generate_content(
-            model="gemini-2.5-flash",
+            model=GEMINI_MODEL,
             contents=add_video_content(video_file.uri, video_file.mime_type),
             config={
                 "response_mime_type": "application/json",
