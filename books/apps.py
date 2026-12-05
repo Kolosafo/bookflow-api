@@ -17,8 +17,9 @@ class BooksConfig(AppConfig):
         # and not during migrations
         import sys
 
-        # Don't start scheduler during migrations, collectstatic, or the scheduler command itself
-        if 'migrate' not in sys.argv and 'collectstatic' not in sys.argv and 'scheduler' not in sys.argv:
+        # Retention preview/apply must not start unrelated DB-backed jobs.
+        if ('migrate' not in sys.argv and 'collectstatic' not in sys.argv
+                and 'scheduler' not in sys.argv and 'purge_support_retention' not in sys.argv):
             try:
                 from .scheduler import scheduler
 

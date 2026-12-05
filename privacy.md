@@ -41,6 +41,8 @@ Google processes AI requests under its own applicable terms, including the [Gemi
 
 If you submit an AI content report, BookFlow collects the contact email and selected AI excerpt you provide, your report reason and any comments, and the relevant book title, author, book reference (if present), feature and section. We use these details to review content issues.
 
+We assign an internal support case reference and, when you are signed in, attach your account reference so BookFlow support can locate the report and fulfill related deletion requests, including when you choose a different contact email.
+
 ## 2. How We Use Your Information
 
 We use your information to:
@@ -69,6 +71,14 @@ We never sell, rent, or trade your personal data.
 
 We keep your information for as long as your account is active or as needed to provide the service.
 You can delete your account from Settings in the app. You can also contact app.bookflow@yahoo.com for assistance with deletion or other privacy requests.
+
+Account deletion removes your profile and account-linked notes, saved library and bookmarks, chat history, reading goals and completion history, reminders, usage records, and linked support or AI reports. We do not save new free-text account-deletion feedback. Older or anonymous reports without an account link require a separately verified request; account activation or a matching email alone does not establish ownership of these records.
+
+Support messages and AI reports are retained for up to 90 days, unless removed earlier following a verified request or account deletion. Historical support records without a reliable submission date start a 90-day retention period when this retention process is introduced; this does not change or invent their original submission dates. Historical deletion feedback is retained for up to 90 days from its recorded date. Copies in BookFlow-controlled support mailboxes follow the same 90-day policy; messages delivered to your own mailbox remain under your control.
+
+To finish an account-deletion request, we retain a minimal follow-up task containing the account reference, registered email and owned support case references. BookFlow support uses it to request RevenueCat customer deletion and remove associated support-email copies. This work is handled manually; a pending task remains until it is fulfilled. Completed follow-up tasks are retained for 90 days after completion. Store and payment providers may retain billing records for their own necessary purposes, and deleting BookFlow does not cancel an App Store or Google Play subscription.
+
+Database backups follow a 30-day retention period. Deleted data may remain in a backup until that backup expires. If a backup is restored, BookFlow support must reapply recorded deletion requests before returning the restored data to active use.
 
 ## 5. Data Security
 
