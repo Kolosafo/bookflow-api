@@ -3,6 +3,7 @@ from django.contrib.auth.models import  AbstractUser, PermissionsMixin
 from .utils import generate_id, otp_expiry
 from .managers import UserManager
 import markdown
+from django.utils import timezone
 
 # Create your models here.
 
@@ -159,11 +160,22 @@ class TermsOfUse(models.Model):
 
 
 class SupportMessage(models.Model):
+    class RequestKind(models.TextChoices):
+        SUPPORT = 'support', 'Support or AI report'
+        ACCOUNT_DELETION = 'account_deletion', 'Account deletion follow-up'
+
     id = models.CharField(primary_key=True, default=generate_id(), editable=False, blank=True, max_length=100)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='support_messages', null=True, blank=True)
+    request_kind = models.CharField(max_length=30, choices=RequestKind.choices, default=RequestKind.SUPPORT, editable=False)
+    account_reference = models.CharField(max_length=100, null=True, blank=True, editable=False)
+    # Older reports have no submission date. Their retention clock starts when
+    # the migration is applied, without inventing a historical submission time.
+    retention_started_at = models.DateTimeField(default=timezone.now, editable=False)
+    completed_at = models.DateTimeField(null=True, blank=True, editable=False)
     email = models.CharField(max_length=300, blank=True, null=True)
     message = models.TextField(blank=True, null=True)
     isResolved = models.BooleanField(default=False)
     
 
     def __str__(self):
-        return self.email
+        return self.email or self.account_reference or 'Support message'

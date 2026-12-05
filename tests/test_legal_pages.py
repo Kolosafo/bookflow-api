@@ -67,9 +67,17 @@ class LegalPageTests(unittest.TestCase):
         self.assertIn("Request account and associated-data deletion", content)
         self.assertIn("mailto:app.bookflow@yahoo.com?subject=BookFlow%20account%20and%20data%20deletion%20request", content)
         self.assertIn("email address registered to your BookFlow account", content)
-        for label in ["notes", "saved library", "chat history", "reminders", "Support messages and AI reports", "optional deletion feedback", "Backups", "payment-provider billing records"]:
-            self.assertIn(label, content)
-        self.assertIn("not automatically removed", content)
+        for label in ["notes", "saved library", "chat history", "reminders", "support messages and ai reports", "optional deletion feedback", "backups", "payment-provider billing records"]:
+            self.assertIn(label, content.lower())
+        self.assertIn("linked to your account are removed", content)
+        self.assertIn("Older or anonymous reports without an account link", content)
+        self.assertIn("verify ownership separately before removing unlinked records", content)
+        self.assertIn("We do not save new free-text deletion feedback", content)
+        self.assertIn("copies in BookFlow-controlled support mailboxes", content)
+        self.assertIn("Provider and mailbox cleanup is not automatic", content)
+        self.assertIn("90-day retention policy", content)
+        self.assertIn("30-day retention period", content)
+        self.assertIn("Pending tasks remain until fulfilled", content)
 
 
 if __name__ == "__main__":
