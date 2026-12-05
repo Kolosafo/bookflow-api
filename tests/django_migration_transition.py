@@ -106,7 +106,7 @@ class MigrationTransitionTests(unittest.TestCase):
         loader.graph.ensure_not_cyclic()
         self.assertEqual(loader.detect_conflicts(), {})
         self.assertIn(('account', '0014_user_auth_version'), self.leaves)
-        self.assertIn(('books', '0016_user_extracted_book_ownership'), self.leaves)
+        self.assertIn(('books', '0017_reading_goals'), self.leaves)
         account_plan = [migration.name for migration, backwards in self.transition_plan if migration.app_label == 'account' and not backwards]
         self.assertEqual(account_plan, ['0012_user_google_user_id', '0013_otpservice_expiry_attempts', '0014_user_auth_version'])
 

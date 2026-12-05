@@ -75,5 +75,12 @@ def support_page(request):
         return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
     return page("Support", """<h1>How can we help?</h1>
 <p>For help with BookFlow, email <a href="mailto:app.bookflow@yahoo.com">app.bookflow@yahoo.com</a>.</p>
-<h2>Account and data</h2><p>You can delete your account in the app: open Settings, then Account management, then Close account. You can also contact the support email above with questions about your account or data.</p>
-<h2>Apple subscriptions</h2><p>Deleting your BookFlow account does not cancel Apple billing. You can <a href="https://apps.apple.com/account/subscriptions/">manage or cancel your Apple subscription</a> in App Store settings.</p>""")
+<h2>Request account and associated-data deletion</h2>
+<p>You can delete your BookFlow account in the app: open Settings, then Account management, then Close account.</p>
+<p>To request deletion without the app, email us from the email address registered to your BookFlow account. Use the subject <strong>BookFlow account and data deletion request</strong>, identify the registered email address, and ask us to delete your account and associated data. We may need to verify the request before processing it. Do not send your password.</p>
+<p><a href="mailto:app.bookflow@yahoo.com?subject=BookFlow%20account%20and%20data%20deletion%20request">Request deletion of my BookFlow account and data</a></p>
+<p>Account deletion removes your profile and account-linked notes, saved library and bookmarks, chat history, reminders, and usage records from BookFlow.</p>
+<h3>Records held separately</h3>
+<p>Support messages and AI reports, including their contact email and message, and any optional deletion feedback are stored separately and are not automatically removed by in-app account deletion. Include any request to remove these records in your email. Backups and store or payment-provider billing records are also held separately. Contact support about deleting these records or how long they are retained.</p>
+<h2>Apple subscriptions</h2><p>Deleting your BookFlow account does not cancel Apple billing. You can <a href="https://apps.apple.com/account/subscriptions/">manage or cancel your Apple subscription</a> in App Store settings.</p>
+<h2>Google Play subscriptions</h2><p>Deleting your BookFlow account does not cancel Google Play billing. You can <a href="https://play.google.com/store/account/subscriptions">manage or cancel your Google Play subscription</a> in Google Play settings.</p>""")

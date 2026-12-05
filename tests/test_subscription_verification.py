@@ -110,6 +110,120 @@ class RevenueCatTests(unittest.TestCase):
             verify(env={**ENV, "REVENUECAT_ENTITLEMENT_PLANS": '{"pro":"superadmin"}'})
 
 
+def google_payload(plan="premium", product="bookflow_premium", base_plan="monthly"):
+    payload = rc_payload(plan, product)
+    entitlement = payload["subscriber"]["entitlements"][plan]
+    subscription = payload["subscriber"]["subscriptions"][product]
+    subscription.update(store="play_store", store_transaction_id="GPA.test..0")
+    if base_plan is not None:
+        entitlement["product_plan_identifier"] = base_plan
+        subscription["product_plan_identifier"] = base_plan
+    return payload
+
+
+class GoogleRevenueCatTests(unittest.TestCase):
+    env = {**ENV, "REVENUECAT_GOOGLE_API_KEY": "goog_configured_public_sdk_key"}
+
+    def check(self, payload=None, **kwargs):
+        return verification.verify_revenuecat("reader-1", expected_store="play_store",
+            env=kwargs.get("env", self.env), now=NOW,
+            fetch=lambda *_: copy.deepcopy(payload if payload is not None else google_payload()))
+
+    def test_store_specific_key_and_authenticated_user_lookup(self):
+        calls = []
+        result = verification.verify_revenuecat("reader/1", expected_store="play_store", env=self.env,
+            fetch=lambda *args: calls.append(args) or google_payload(), now=NOW)
+        self.assertEqual(calls, [("https://api.revenuecat.com/v1/subscribers/reader%2F1", self.env["REVENUECAT_GOOGLE_API_KEY"])])
+        self.assertEqual(result.provider, "revenuecat_google")
+        self.assertEqual(result.customer_id, "reader/1")
+        self.assertEqual(result.product_id, "bookflow_premium:monthly")
+        self.assertEqual(result.transaction_id, "GPA.test..0")
+
+    def test_missing_google_key_never_falls_back_to_ios_or_legacy_key(self):
+        for env in [ENV, {"REVENUECAT_SECRET_API_KEY": "legacy"},
+                    {"REVENUECAT_GOOGLE_API_KEY": "appl_wrong_store"},
+                    {"REVENUECAT_GOOGLE_API_KEY": "test_not_a_store"}]:
+            with self.subTest(env_names=list(env)), self.assertRaises(verification.VerificationError) as error:
+                self.check(env=env)
+            self.assertEqual(error.exception.status, 503)
+
+    def test_default_ios_call_still_rejects_google_receipts(self):
+        with self.assertRaises(verification.VerificationError):
+            verify(google_payload())
+        self.assertEqual(verify().provider, "revenuecat")
+
+    def test_wrong_store_expired_refunded_unknown_and_lifetime_rejected(self):
+        variants = []
+        for changes in [{"store": "app_store"}, {"store": "promotional"},
+                        {"expires_date": "2026-12-01T00:00:00Z"},
+                        {"refunded_at": "2026-12-04T11:00:00Z"}, {"expires_date": None}]:
+            payload = google_payload()
+            payload["subscriber"]["subscriptions"]["bookflow_premium"].update(changes)
+            variants.append(payload)
+        variants.append(google_payload("unknown_access"))
+        for payload in variants:
+            with self.assertRaises(verification.VerificationError):
+                self.check(payload)
+
+    def test_compound_exact_provider_identifier_is_not_double_suffixed(self):
+        payload = google_payload(product="bookflow_premium:monthly")
+        self.assertEqual(self.check(payload).product_id, "bookflow_premium:monthly")
+
+    def test_legacy_product_without_base_plan_remains_supported(self):
+        self.assertEqual(self.check(google_payload(base_plan=None)).product_id, "bookflow_premium")
+
+    def test_mismatching_or_malformed_provider_plan_fails_closed(self):
+        for value in ["yearly", "", "monthly:yearly", " monthly", ["monthly"], 1]:
+            payload = google_payload()
+            payload["subscriber"]["subscriptions"]["bookflow_premium"]["product_plan_identifier"] = value
+            with self.assertRaises(verification.VerificationError):
+                self.check(payload)
+        with self.assertRaises(verification.VerificationError):
+            self.check(google_payload(product="bookflow_premium:yearly", base_plan="monthly"))
+
+    def test_no_product_prefix_or_other_base_plan_join(self):
+        payload = google_payload()
+        subscription = payload["subscriber"]["subscriptions"].pop("bookflow_premium")
+        payload["subscriber"]["subscriptions"]["bookflow_premium:yearly"] = subscription
+        with self.assertRaises(verification.VerificationError):
+            self.check(payload)
+
+    def test_exact_compound_product_mapping_and_conflicts(self):
+        env = {**self.env, "REVENUECAT_PRODUCT_PLANS": '{"bookflow_premium:monthly":"premium"}'}
+        self.assertEqual(self.check(google_payload("custom_access"), env=env).plan, "premium")
+        with self.assertRaises(verification.VerificationError):
+            self.check(google_payload("custom_access", base_plan="yearly"), env=env)
+        with self.assertRaises(verification.VerificationError):
+            self.check(google_payload("basic"), env=env)
+
+    def test_highest_tier_selected_only_within_expected_store(self):
+        payload = google_payload("basic", "bookflow_basic")
+        apple = rc_payload("scholar", "apple_scholar")
+        for key in ["entitlements", "subscriptions"]:
+            payload["subscriber"][key].update(apple["subscriber"][key])
+        self.assertEqual(self.check(payload).plan, "basic")
+
+    def test_grace_extension_preserves_google_period_reference(self):
+        payload = google_payload()
+        first = self.check(payload)
+        for record in [payload["subscriber"]["entitlements"]["premium"], payload["subscriber"]["subscriptions"]["bookflow_premium"]]:
+            record["grace_period_expires_date"] = "2027-01-07T12:00:00Z"
+        restored = self.check(payload)
+        self.assertEqual(first.reference, restored.reference)
+        self.assertEqual(restored.expires_at.day, 7)
+        self.assertNotEqual(first.reference, verify().reference)
+
+    def test_invalid_store_and_provider_payloads_raise_controlled_errors(self):
+        with self.assertRaises(verification.VerificationError) as error:
+            verification.verify_revenuecat("reader", expected_store="unknown", env=self.env)
+        self.assertEqual(error.exception.status, 400)
+        for payload in [[], {"subscriber": {"entitlements": ["premium"]}},
+                        {"subscriber": {"subscriptions": ["product"]}}]:
+            with self.assertRaises(verification.VerificationError) as error:
+                self.check(payload)
+            self.assertEqual(error.exception.status, 503)
+
+
 class PaystackTests(unittest.TestCase):
     pricing = [{"id": "premium", "currencyType": "USD", "price": 9.99, "packageAppleId": "BookFlowPremium"}]
 

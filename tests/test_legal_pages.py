@@ -52,12 +52,24 @@ class LegalPageTests(unittest.TestCase):
                     account.views = previous
         self.assertEqual(response.status_code, 201)
 
-    def test_support_has_contact_deletion_and_apple_billing_help(self):
+    def test_support_has_contact_deletion_and_both_store_billing_help(self):
         response = legal_pages.support_page(self.requests.get("/account/support/"))
         self.assertEqual(response.status_code, 200)
         self.assertIn("mailto:app.bookflow@yahoo.com", response.content.decode())
         self.assertIn("does not cancel Apple billing", response.content.decode())
+        self.assertIn("https://apps.apple.com/account/subscriptions/", response.content.decode())
+        self.assertIn("does not cancel Google Play billing", response.content.decode())
+        self.assertIn("https://play.google.com/store/account/subscriptions", response.content.decode())
         self.assertIn("Close account", response.content.decode())
+
+    def test_support_has_external_account_data_deletion_request_and_truthful_exceptions(self):
+        content = legal_pages.support_page(self.requests.get("/account/support/")).content.decode()
+        self.assertIn("Request account and associated-data deletion", content)
+        self.assertIn("mailto:app.bookflow@yahoo.com?subject=BookFlow%20account%20and%20data%20deletion%20request", content)
+        self.assertIn("email address registered to your BookFlow account", content)
+        for label in ["notes", "saved library", "chat history", "reminders", "Support messages and AI reports", "optional deletion feedback", "Backups", "payment-provider billing records"]:
+            self.assertIn(label, content)
+        self.assertIn("not automatically removed", content)
 
 
 if __name__ == "__main__":

@@ -20,10 +20,10 @@ import django
 django.setup()
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
-from account.models import User, UserSubscriptionUsage, SubscribeInApp
+from account.models import User, UserSubscriptionUsage, SubscribeInApp, SupportMessage, DeleteAccount
 from django.utils import timezone
 from django.apps import apps
-from books.models import BookmarkBook, UserExtractedBooks, Notes, VideoNotes
+from books.models import BookmarkBook, UserExtractedBooks, Notes, VideoNotes, ChatHistory
 from books.serializers import NotesSerializer
 from books.library_service import save_bookmark, save_library_note, LibraryError
 from books.summary_access import grant_summary_access
@@ -144,6 +144,24 @@ class LibraryIntegrationTests(unittest.TestCase):
         note.refresh_from_db(); self.usage.refresh_from_db()
         self.assertFalse(note.has_notification); self.assertEqual(self.usage.reminders, 2)
         self.assertEqual(NoteNotification.objects.count(), 0)
+
+    def test_account_deletion_cascades_owned_data_but_keeps_separate_support_feedback(self):
+        user_id = str(self.user.pk)
+        note = Notes.objects.create(user=self.user, **self.note_payload)
+        BookmarkBook.objects.create(user=self.user, **self.bookmark_payload)
+        UserExtractedBooks.objects.create(user=self.user, **self.bookmark_payload)
+        VideoNotes.objects.create(user=self.user, video_id="public-video", video_title="Video", title="Insight", content="Synthetic idea")
+        ChatHistory.objects.create(user=self.user, book_id="book-a", book_title="A", book_author="Author", user_message="Synthetic question", ai_response="Synthetic answer")
+        NoteNotification.objects.create(user=self.user, noteId=str(note.pk), content="Synthetic reminder")
+        support = SupportMessage.objects.create(email=self.user.email, message="Synthetic support report")
+        feedback = DeleteAccount.objects.create(reason="Not using it", additionalFeedback="Synthetic optional feedback")
+        self.user.delete()
+        self.assertFalse(User.objects.filter(pk=user_id).exists())
+        self.assertTrue(User.objects.filter(pk=self.other.pk).exists())
+        for model in [Notes, VideoNotes, BookmarkBook, UserExtractedBooks, ChatHistory, NoteNotification, UserSubscriptionUsage]:
+            self.assertFalse(model.objects.filter(user_id=user_id).exists(), model.__name__)
+        self.assertTrue(SupportMessage.objects.filter(pk=support.pk).exists())
+        self.assertTrue(DeleteAccount.objects.filter(pk=feedback.pk).exists())
 
 
 if __name__ == "__main__": unittest.main(verbosity=2)

@@ -20,7 +20,7 @@ from .emailFunc import send_verification_email, send_free_trial_email
 from .utils import generate_otp, generate_social_username
 from books.tasks import single_free_trial
 from .actions import save_otp, validate_otp
-from django.core.mail import send_mail
+from django.core.mail import send_mail, get_connection
 from django.conf import settings
 from .subscription_utils import getSubcriptionUsage, create_subscription, allowedUsage, update_all_usage_for_plan
 from .subscription_verification import VerificationError, verify_revenuecat, verify_paystack
@@ -28,6 +28,7 @@ from .subscription_storage import apply_verified_subscription, expire_verified_s
 # from notification.models import UserNotification
 from django.db.models import Q
 import json
+import logging
 import os
 from pathlib import Path
 import time
@@ -43,6 +44,7 @@ from .apple_revocation import AppleRevocationUnavailable, revoke_apple_authoriza
 # from .scheduler import scheduler
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+logger = logging.getLogger(__name__)
 # Create your views here.
 
 
@@ -619,6 +621,8 @@ def subscribe(request):
         provider = request.data.get("provider", "apple")
         if provider == "apple":
             verified = verify_revenuecat(str(request.user.id))
+        elif provider == "google":
+            verified = verify_revenuecat(str(request.user.id), expected_store="play_store")
         elif provider == "paystack":
             with open(BASE_DIR / "static" / "pricing.json") as source:
                 pricing = json.load(source)
@@ -716,31 +720,48 @@ def get_legal(request):
 @ratelimit(key='ip', rate='10/1d')
 @api_view(['POST'])
 def contact_support(request):
-    data = request.data
-    try:
-        serializer = SupportSerializer(data=data)
-        if serializer.is_valid(raise_exception=True):
-            serializer.save()
-            
-            send_mail("BookFlow Support", f"From: {data['email']} \nMessage: {data['message']}", settings.EMAIL_HOST_USER, [
-            "kolosafo@gmail.com"], fail_silently=False)
-            
-            send_mail("BookFlow Support", f"Thanks for contacting support, your message has been recieved! \nOne of our support members will get back to you shortly. \nRegards, BookFlow team", settings.EMAIL_HOST_USER, [
-                data['email']], fail_silently=False)
-
-            return Response({
-                    "data": None,
-                    "errors": False,
-                    "message": "success",
-                    "status": status.HTTP_200_OK,
-                    }, status=status.HTTP_200_OK)
-    except Exception as e:
+    serializer = SupportSerializer(data=request.data)
+    if not serializer.is_valid():
         return Response({
-                "data": [],
-                "errors": str(e),
-                "message": "not found",
-                "status": status.HTTP_400_BAD_REQUEST,
-                }, status=status.HTTP_400_BAD_REQUEST)
+            "data": None, "errors": serializer.errors,
+            "message": "Enter a valid email address and a message.",
+            "status": status.HTTP_400_BAD_REQUEST,
+        }, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        report = serializer.save()
+    except Exception as error:
+        logger.warning("BookFlow support report could not be saved", extra={
+            "event": "support_save_failed", "exception_type": type(error).__name__,
+        })
+        return Response({
+            "data": None, "errors": True,
+            "message": "We could not save your message. Please try again.",
+            "status": status.HTTP_503_SERVICE_UNAVAILABLE,
+        }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    # Receipt is durable before delivery is attempted. A mail outage must not
+    # report a failed submission and encourage duplicate reports on retry.
+    deliveries = [
+        ("staff", ["kolosafo@gmail.com"], f"From: {report.email}\nMessage: {report.message}"),
+        ("confirmation", [report.email], "Thanks for contacting BookFlow support. Your message has been received."),
+    ]
+    for channel, recipients, body in deliveries:
+        try:
+            # Limit this support connection's blocking socket operations only.
+            # This is not an end-to-end HTTP deadline or an OTP setting change.
+            connection = get_connection(timeout=5)
+            send_mail("BookFlow Support", body, settings.EMAIL_HOST_USER, recipients,
+                      fail_silently=False, connection=connection)
+        except Exception as error:
+            # No address, report text, provider error, or traceback in logs.
+            logger.warning("BookFlow support email delivery failed", extra={
+                "event": "support_email_failed", "delivery_channel": channel,
+                "exception_type": type(error).__name__,
+            })
+    return Response({
+        "data": None, "errors": False, "message": "success",
+        "status": status.HTTP_200_OK,
+    }, status=status.HTTP_200_OK)
         
         
 

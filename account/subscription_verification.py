@@ -92,23 +92,56 @@ def mapping_from_env(env, name, default=None):
         raise VerificationError("Subscription verification is not configured correctly.", 503)
 
 
-def verify_revenuecat(user_id, *, env=None, fetch=get_json, now=None):
+def google_product_identifier(product_id, entitlement, subscription):
+    """Normalize only provider-returned subscription/base-plan identifiers.
+
+    RevenueCat v1 joins entitlements to subscriptions by product_identifier.
+    Its Android SDK then appends the separate product_plan_identifier to expose
+    the store product ID. Never join by a caller's product ID or a prefix.
+    """
+    plans = [record.get("product_plan_identifier") for record in (entitlement, subscription)]
+    if any(value is not None and (not isinstance(value, str) or not value
+                                 or value != value.strip() or ":" in value) for value in plans):
+        return None
+    plans = {value for value in plans if value is not None}
+    if len(plans) > 1:
+        return None
+    base_plan = next(iter(plans), None)
+    # Accept an exact compound provider ID too, but never append a second or
+    # contradictory plan suffix. Legacy products can omit the base plan.
+    if ":" in product_id:
+        product, _, suffix = product_id.partition(":")
+        if not product or not suffix or ":" in suffix or (base_plan and suffix != base_plan):
+            return None
+        return product_id
+    return product_id + ":" + base_plan if base_plan else product_id
+
+
+def verify_revenuecat(user_id, *, expected_store="app_store", env=None, fetch=get_json, now=None):
     env = os.environ if env is None else env
     now = now or datetime.now(timezone.utc)
-    # The v1 customer GET accepts the project's public iOS SDK key. Its store
-    # records are provider-verified; secret-only subscriber attributes are unused.
-    # Keep the old environment name as a compatibility fallback.
-    api_key = env.get("REVENUECAT_API_KEY") or env.get("REVENUECAT_SECRET_API_KEY", "")
-    if not api_key or api_key.startswith(("goog_", "test_")):
+    if expected_store not in ("app_store", "play_store"):
+        raise VerificationError("This subscription store is not supported.", 400)
+    # v1 customer GET accepts a store's public SDK key; secret-only subscriber
+    # attributes are unused. Never fall back to the iOS key for Google requests.
+    if expected_store == "play_store":
+        api_key = env.get("REVENUECAT_GOOGLE_API_KEY", "")
+        wrong_prefixes = ("appl_", "test_")
+    else:
+        api_key = env.get("REVENUECAT_API_KEY") or env.get("REVENUECAT_SECRET_API_KEY", "")
+        wrong_prefixes = ("goog_", "test_")
+    if not api_key or api_key.startswith(wrong_prefixes):
         raise VerificationError("Subscription verification is temporarily unavailable.", 503)
     # The authenticated backend ID is also supplied to Purchases.logIn by the app.
     # Neither a client customerInfo nor a caller-supplied RevenueCat ID is accepted.
     payload = fetch("https://api.revenuecat.com/v1/subscribers/" + quote(str(user_id), safe=""), api_key)
-    subscriber = payload.get("subscriber")
+    subscriber = payload.get("subscriber") if isinstance(payload, dict) else None
     if not isinstance(subscriber, dict):
         raise VerificationError("The payment provider returned an invalid customer.", 503)
     entitlements = subscriber.get("entitlements") or {}
     subscriptions = subscriber.get("subscriptions") or {}
+    if not isinstance(entitlements, dict) or not isinstance(subscriptions, dict):
+        raise VerificationError("The payment provider returned an invalid customer.", 503)
     entitlement_plans = mapping_from_env(env, "REVENUECAT_ENTITLEMENT_PLANS", DEFAULT_ENTITLEMENTS)
     product_plans = mapping_from_env(env, "REVENUECAT_PRODUCT_PLANS")
     verified = []
@@ -116,9 +149,15 @@ def verify_revenuecat(user_id, *, env=None, fetch=get_json, now=None):
         if not isinstance(entitlement, dict):
             continue
         product_id = entitlement.get("product_identifier")
-        subscription = subscriptions.get(product_id)
-        if not isinstance(subscription, dict) or subscription.get("store") != "app_store":
+        if not isinstance(product_id, str) or not product_id:
             continue
+        subscription = subscriptions.get(product_id)
+        if not isinstance(subscription, dict) or subscription.get("store") != expected_store:
+            continue
+        if expected_store == "play_store":
+            product_id = google_product_identifier(product_id, entitlement, subscription)
+            if product_id is None:
+                continue
         plan = entitlement_plans.get(str(identifier).casefold())
         product_plan = product_plans.get(str(product_id).casefold())
         if plan and product_plan and plan != product_plan:
@@ -140,10 +179,11 @@ def verify_revenuecat(user_id, *, env=None, fetch=get_json, now=None):
         if expires_at <= now:
             continue
         purchased_at = parse_date(subscription.get("purchase_date"))
-        if purchased_at > now + timedelta(minutes=5):
+        if purchased_at > now + timedelta(minutes=5) or purchased_at >= expires_at:
             continue
         verified.append(VerifiedSubscription(
-            provider="revenuecat", customer_id=str(user_id), plan=plan,
+            provider="revenuecat_google" if expected_store == "play_store" else "revenuecat",
+            customer_id=str(user_id), plan=plan,
             product_id=str(product_id),
             transaction_id=str(subscription.get("store_transaction_id") or purchased_at.isoformat()),
             purchased_at=purchased_at, expires_at=expires_at,

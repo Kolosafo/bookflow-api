@@ -147,7 +147,7 @@ CORS_ALLOWED_ORIGINS = [
 ]
 CORS_ORIGIN_ALLOW_ALL = False
 CORS_ALLOW_HEADERS = ['Content-Type', 'Authorization', 'X-BookFlow-Auth-Version']
-CORS_ALLOW_METHODS = ['GET', 'POST', 'PATCH']
+CORS_ALLOW_METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS']
 WSGI_APPLICATION = "bookflow_api.wsgi.application"
 
 # ASGI Application for WebSocket support
