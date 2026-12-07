@@ -15,7 +15,7 @@ from .serializers import (
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from books.tasks import SCHEDULE_FREE_TIER
-from .models import OTPService, DeleteAccount, PrivacyPolicy, TermsOfUse, UserSubscriptionUsage, SubscribeInApp
+from .models import OTPService, PrivacyPolicy, TermsOfUse, UserSubscriptionUsage, SubscribeInApp
 from .emailFunc import send_verification_email, send_free_trial_email
 from .utils import generate_otp, generate_social_username
 from books.tasks import single_free_trial
@@ -41,6 +41,7 @@ from .auth_verification import (
     verify_google_identity, verify_apple_identity, is_identity_jwt_format,
 )
 from .apple_revocation import AppleRevocationUnavailable, revoke_apple_authorization
+from .deletion_tasks import delete_account_with_follow_up
 # from .scheduler import scheduler
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -657,7 +658,9 @@ def subscribe(request):
 @permission_classes([IsAuthenticated])
 def delete_account(request):
     data = request.data
-    user = User.objects.get(id=request.user.id)
+    user = User.objects.filter(id=request.user.id).first()
+    if user is None:
+        return Response({"message": "account already deleted", "status": status.HTTP_200_OK}, status=status.HTTP_200_OK)
     manual_apple_revoke = False
     if user.apple_user_id or user.is_apple_signin:
         try:
@@ -671,13 +674,18 @@ def delete_account(request):
         except AppleRevocationUnavailable:
             # Apple TN3194 requires deletion even if token revocation is unavailable.
             manual_apple_revoke = True
-    with transaction.atomic():
-        DeleteAccount.objects.create(reason=str(data.get('reason', '')), additionalFeedback=str(data.get('additionalFeedback', '')))
-        OTPService.objects.filter(email__iexact=user.email).delete()
-        user.delete()
+    try:
+        # Existing feedback fields are accepted without persisting free text.
+        delete_account_with_follow_up(user.pk)
+    except Exception as error:
+        logger.warning("BookFlow account deletion could not be completed", extra={
+            "event": "account_deletion_failed", "exception_type": type(error).__name__,
+        })
+        return Response({"message": "We could not delete your account. Please try again.",
+                         "status": status.HTTP_503_SERVICE_UNAVAILABLE}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     
     return Response({   
-        "data": {"apple_revocation_required": manual_apple_revoke},
+        "data": {"apple_revocation_required": manual_apple_revoke, "external_cleanup_pending": True},
         "message":"account successfully deleted",
         "status": status.HTTP_200_OK,
         }, status=status.HTTP_200_OK)
@@ -728,7 +736,10 @@ def contact_support(request):
             "status": status.HTTP_400_BAD_REQUEST,
         }, status=status.HTTP_400_BAD_REQUEST)
     try:
-        report = serializer.save()
+        # The contact email remains user supplied; ownership comes only from
+        # authentication so an alternate reply address cannot orphan a report.
+        owner = request.user if request.user.is_authenticated else None
+        report = serializer.save(user=owner, request_kind='support', account_reference=None, completed_at=None)
     except Exception as error:
         logger.warning("BookFlow support report could not be saved", extra={
             "event": "support_save_failed", "exception_type": type(error).__name__,
@@ -742,7 +753,8 @@ def contact_support(request):
     # Receipt is durable before delivery is attempted. A mail outage must not
     # report a failed submission and encourage duplicate reports on retry.
     deliveries = [
-        ("staff", ["kolosafo@gmail.com"], f"From: {report.email}\nMessage: {report.message}"),
+        ("staff", ["kolosafo@gmail.com"],
+         f"BookFlow support case: {report.pk}\nBookFlow account reference: {report.user_id or 'unlinked'}\nFrom: {report.email}\nMessage: {report.message}"),
         ("confirmation", [report.email], "Thanks for contacting BookFlow support. Your message has been received."),
     ]
     for channel, recipients, body in deliveries:
