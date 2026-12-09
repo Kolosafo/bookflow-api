@@ -2,6 +2,7 @@ from django.db import models
 from account.utils import generate_id
 from account.models import User
 import uuid
+from .summary_models import SummaryGeneration, SummaryJob, SummaryRequestKey, SummaryNotificationDelivery, SummaryWorkerHeartbeat
 
 class ThemeCategory(models.TextChoices):
     MINDSET = "mindset", "Mindset"

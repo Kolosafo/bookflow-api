@@ -1,5 +1,8 @@
 import json
 import logging
+import asyncio
+from contextlib import suppress
+from django.conf import settings
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from asgiref.sync import sync_to_async
@@ -10,6 +13,8 @@ from .gemini import generate_summary_keypoints
 from .save_summary import save_book_analysis
 from django.db import transaction
 from .summary_access import can_summarize, grant_summary_access
+from .summary_jobs import enqueue_summary, get_job, job_dto, SummaryJobError
+from account.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +56,84 @@ class BookSummaryConsumer(AsyncWebsocketConsumer):
         }))
 
     async def disconnect(self, close_code):
-        pass
+        task = getattr(self, '_bridge_task', None)
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     async def receive(self, text_data):
+        if not getattr(settings, 'SUMMARY_JOBS_ENABLED', False):
+            return await self._receive_legacy(text_data)
+        try:
+            data = json.loads(text_data)
+            if not isinstance(data, dict):
+                raise ValueError()
+        except (ValueError, TypeError):
+            await self._send_error('Invalid summary request')
+            return
+        if data.get('type') == 'ping':
+            await self.send(text_data=json.dumps({'type': 'pong', 'status': 'success'}))
+            return
+        if data.get('type') != 'summarize':
+            await self._send_error('Invalid summary request')
+            return
+        try:
+            # An explicit start from old clients also retries a prior failure;
+            # repeat starts while queued/running never reset the durable job.
+            payload = dict(data, retry=True)
+            job_id = await self._enqueue(payload)
+        except SummaryJobError as error:
+            await self._send_error(error.code)
+            return
+        except Exception:
+            await self._send_error('SummaryUnavailable')
+            return
+        previous = getattr(self, '_bridge_task', None)
+        if previous:
+            previous.cancel()
+            with suppress(asyncio.CancelledError):
+                await previous
+        self._bridge_task = asyncio.create_task(self._follow_job(job_id))
+
+    @database_sync_to_async
+    def _enqueue(self, payload):
+        return str(enqueue_summary(self.user, payload, legacy=True).pk)
+
+    @database_sync_to_async
+    def _job_state(self, job_id):
+        current = User.objects.filter(pk=self.user.pk, is_active=True, status='activated', auth_version=self.user.auth_version).first()
+        if current is None:
+            raise SummaryJobError('AccountUnavailable', 'Please sign in again.', 403)
+        return job_dto(get_job(current, job_id))
+
+    async def _follow_job(self, job_id):
+        try:
+            while True:
+                result = await self._job_state(job_id)
+                if result['status'] == 'ready':
+                    await self.send(text_data=json.dumps({'type': 'summary_status', 'status': 'success', 'data': result['summary'], 'job_id': job_id, 'book_id': result['book_id']}))
+                    return
+                if result['status'] == 'failed':
+                    if result['error_code'] == 'UsageLimitReached':
+                        await self._send_error('UsageLimitReached')
+                    else:
+                        await self.send(text_data=json.dumps({'type': 'summary_status', 'status': 'failed', 'message': result['message'], 'job_id': job_id}))
+                    return
+                # Independent of generation: keeps Heroku's socket alive and
+                # leaves receive available for ping/disconnect events.
+                await self.send(text_data=json.dumps({'type': 'summary_status', 'status': 'pending', 'message': 'Your summary is being prepared.', 'job_id': job_id, 'book_id': result['book_id']}))
+                await asyncio.sleep(2)
+        except SummaryJobError as error:
+            await self._send_error(error.code)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # The durable request survives a bridge/network failure.
+            with suppress(Exception):
+                await self._send_error('SummaryUnavailable')
+
+    async def _receive_legacy(self, text_data):
         try:
             data = json.loads(text_data)
         except json.JSONDecodeError:

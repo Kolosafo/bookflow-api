@@ -1,7 +1,7 @@
 
 # Privacy Policy
 
-**Last updated: December 5, 2026**
+**Last updated: December 9, 2026**
 
 BookFlow (“we,” “our,” or “us”) is committed to protecting your privacy. This Privacy Policy explains how we collect, use, and safeguard your information when you use our mobile application and related services (collectively, the “App”).
 
@@ -43,6 +43,12 @@ If you submit an AI content report, BookFlow collects the contact email and sele
 
 We assign an internal support case reference and, when you are signed in, attach your account reference so BookFlow support can locate the report and fulfill related deletion requests, including when you choose a different contact email.
 
+**e. Summary Progress and Completion Notifications**
+
+We save summary requests and their progress against your account so you can leave the app and return to the result. If you choose “Notify me when ready,” we store a notification token, a randomly generated installation identifier, your device platform and their link to your account. BookFlow uses Expo's push service and your platform's notification service (Apple or Google) to deliver the alert. We send generic notification text and book/request references, rather than the summary text, your notes or your email address. Opening an alert requires the app to check access to the result using your signed-in account.
+
+You can refuse notification permission and still create and read summaries. You can change notification permission in your device settings. Signing out attempts to unregister this installation; an alert already accepted by a notification provider may still arrive.
+
 ## 2. How We Use Your Information
 
 We use your information to:
@@ -61,7 +67,7 @@ Monitor usage and prevent fraud or misuse
 
 We may share your information with:
 
-Service Providers: Partners who help us operate the app, including hosting and payment processors. Google Gemini receives the AI request content described above when you choose an AI feature. Apple, Google Play and RevenueCat process purchases and subscription status; BookFlow does not receive your full payment-card details.
+Service Providers: Partners who help us operate the app, including hosting, notification and payment processors. Google Gemini receives the AI request content described above when you choose an AI feature. Expo, Apple and Google process completion notifications as described above. Apple, Google Play and RevenueCat process purchases and subscription status; BookFlow does not receive your full payment-card details.
 
 Legal Requirements: If required by law or to protect our rights and users’ safety.
 
@@ -73,6 +79,8 @@ We keep your information for as long as your account is active or as needed to p
 You can delete your account from Settings in the app. You can also contact app.bookflow@yahoo.com for assistance with deletion or other privacy requests.
 
 Account deletion removes your profile and account-linked notes, saved library and bookmarks, chat history, reading goals and completion history, reminders, usage records, and linked support or AI reports. We do not save new free-text account-deletion feedback. Older or anonymous reports without an account link require a separately verified request; account activation or a matching email alone does not establish ownership of these records.
+
+Account deletion also removes your summary-request history, registered notification devices and queued completion notifications. Shared analyses of public book titles may remain available to other readers without your account link.
 
 Support messages and AI reports are retained for up to 90 days, unless removed earlier following a verified request or account deletion. Historical support records without a reliable submission date start a 90-day retention period when this retention process is introduced; this does not change or invent their original submission dates. Historical deletion feedback is retained for up to 90 days from its recorded date. Copies in BookFlow-controlled support mailboxes follow the same 90-day policy; messages delivered to your own mailbox remain under your control.
 

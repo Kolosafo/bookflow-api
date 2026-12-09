@@ -1,6 +1,7 @@
 from django.db import models
 from account.utils import generate_id
 from account.models import User
+from .push_models import PushDevice
 
 # Create your models here.
 

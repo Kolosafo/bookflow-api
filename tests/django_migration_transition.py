@@ -34,6 +34,9 @@ for app in ['account', 'books', 'notifications', 'vendor', 'blog']:
         shutil.copy2(updated, package / 'migrations' / updated.name)
     if (overlay / app / 'models.py').exists():
         shutil.copy2(overlay / app / 'models.py', package / 'models.py')
+    for name in ['summary_models.py', 'push_models.py']:
+        if (overlay / app / name).exists():
+            shutil.copy2(overlay / app / name, package / name)
 for name in ['managers.py', 'utils.py', 'authentication.py']:
     updated = overlay / 'account' / name
     shutil.copy2(updated if updated.exists() else source / 'account' / name, root / 'account' / name)
@@ -106,7 +109,7 @@ class MigrationTransitionTests(unittest.TestCase):
         loader.graph.ensure_not_cyclic()
         self.assertEqual(loader.detect_conflicts(), {})
         self.assertIn(('account', '0015_supportmessage_user'), self.leaves)
-        self.assertIn(('books', '0017_reading_goals'), self.leaves)
+        self.assertIn(('books', '0018_summarygeneration_summaryjob_summaryworkerheartbeat_and_more'), self.leaves)
         account_plan = [migration.name for migration, backwards in self.transition_plan if migration.app_label == 'account' and not backwards]
         self.assertEqual(account_plan, ['0012_user_google_user_id', '0013_otpservice_expiry_attempts', '0014_user_auth_version', '0015_supportmessage_user'])
 

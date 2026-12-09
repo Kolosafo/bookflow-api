@@ -157,7 +157,7 @@ class RetentionCommandStartupTests(unittest.TestCase):
         self.assertEqual(self.startup(['manage.py','purge_support_retention','--apply']),0)
 
     def test_existing_management_startup_exclusions_remain_unchanged(self):
-        for command in ['migrate','collectstatic','scheduler']:
+        for command in ['migrate','collectstatic','scheduler','run_summary_worker']:
             with self.subTest(command=command):
                 self.assertEqual(self.startup(['manage.py',command]),0)
 

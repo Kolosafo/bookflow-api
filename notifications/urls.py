@@ -1,11 +1,14 @@
 from django.urls import path
 from . import views
+from . import push_devices
 from django.conf import settings
 from django.conf.urls.static import static
 
 
 app_name = 'notifications'
 urlpatterns = [
+    path('devices/', push_devices.devices, name='push_devices'),
+    path('devices/<uuid:device_id>/', push_devices.device_detail, name='push_device_detail'),
     path('save_notification/',
          views.save_note_notification, name="save_notification"),
     path('save_video_notification/',
