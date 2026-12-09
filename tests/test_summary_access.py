@@ -82,7 +82,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
             if self.generation_failure: raise RuntimeError('Provider offline')
             return json.dumps(self.generated)
         def grant(*args): self.events.append('grant'); self.grants.append(args); return self.grant_allowed
-        namespace = {'AsyncWebsocketConsumer': Base, 'database_sync_to_async': asyncify, 'sync_to_async': asyncify, 'json': json, 'logger': types.SimpleNamespace(exception=lambda *args: None), 'can_summarize': lambda *args: self.allowed, 'grant_summary_access': grant, 'generate_summary_keypoints': generate}
+        namespace = {'settings': types.SimpleNamespace(SUMMARY_JOBS_ENABLED=False), 'AsyncWebsocketConsumer': Base, 'database_sync_to_async': asyncify, 'sync_to_async': asyncify, 'json': json, 'logger': types.SimpleNamespace(exception=lambda *args: None), 'can_summarize': lambda *args: self.allowed, 'grant_summary_access': grant, 'generate_summary_keypoints': generate}
         path = Path(__file__).resolve().parents[1] / 'books' / 'summary_consumer.py'
         exec(compile(definitions(path), str(path), 'exec'), namespace)
         self.consumer = namespace['BookSummaryConsumer'](); self.consumer.user = 'user-a'; self.messages = []; self.saved = None

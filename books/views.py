@@ -35,78 +35,35 @@ import tempfile
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
-@subscription_limit_required('summaries')
 def summarize_book(request):
+    # Compatibility wrapper; success-only credit accounting is shared with jobs.
+    from .summary_jobs import enqueue_summary, job_dto, SummaryJobError
+    data = dict(request.data)
+    data['book_id'] = data.get('book_id', data.get('id'))
+    data['retry'] = True
     try:
-        data = request.data
-        book_title = data['title']
-        book_id = data["id"]
-        book_author = data["author"]
-        book_img = data["img"]
-        
-        # SEE IF USER HAS ALREADY EXTRACTED THIS BOOK
-        try:
-            UserExtractedBooks.objects.get_or_create(user=request.user, book_id=book_id, book_author=book_author, book_title=book_title, book_img=book_img)
-        except Exception as E:
-            # print("ERROR CREATING EXTRACT: ", E)
-            pass
-        update_subscription_usage(request.user, "summaries")
-        try:
-            # CHECK IF BOOK ALREADY SUMMARIZED
-            get_book = BookAnalysisResponse.objects.get(book_id=book_id)
-            serializer = BookAnalysisResponseSerializer(get_book)
-            return Response({
-                    "data": serializer.data,
-                    "errors": "",
-                    "message": "has book",
-                    "status": "error",
-                }, status=status.HTTP_200_OK)
-        except:
-            pass
-        SCHEDULE_BOOK_SUMMARY(book_title, book_author, book_id)
-        # gemini_response = generate_summary_keypoints(book_title, book_author)
-        # parseResponse = json.loads(gemini_response)
-        # try:
-        #     save_book_analysis(test_response, book_title, book_author, book_id)
-        # except Exception as E:
-        #     # print("COULDNT SAVE: ", E)
-        #     pass
-        # print("RESPONSE: ", book)
+        result = job_dto(enqueue_summary(request.user, data, legacy=True))
         return Response({
-                "data": None,
-                "errors": "",
-                "message": "success",
-                "status": "error",
-            }, status=status.HTTP_200_OK)
-    except Exception as E:
-        print("SUMMARY ERROR: ", E)
-        return Response({
-                "errors": "ERROR",
-                "message": f"An error occurred {E}",
-                "status": "error",
-            }, status=status.HTTP_400_BAD_REQUEST)
+            'data': result['summary'], 'job': result,
+            'errors': '', 'message': 'has book' if result['status'] == 'ready' else result['status'],
+            'status': 'success',
+        }, status=200 if result['status'] in ('ready', 'failed') else 202)
+    except SummaryJobError as error:
+        return Response({'errors': error.code, 'message': str(error), 'status': 'error'}, status=error.status)
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_summarized_book(request, id):
-    try:
-        get_book = BookAnalysisResponse.objects.get(book_id=id)
-        serializer = BookAnalysisResponseSerializer(get_book)
-        return Response({
-                "data": serializer.data,
-                "errors": "",
-                "message": "success",
-                "status": "error",
-            }, status=status.HTTP_200_OK)
-    except Exception as E:
-        print("ERROR: ", E)
-        return Response({
-                "errors": "ERROR",
-                "message": f"An error occurred {E}",
-                "status": "error",
-            }, status=status.HTTP_404_NOT_FOUND)
-        
-        
+    from .summary_jobs import owned_summary
+    # Old REST requests may already have an extracted row before generation.
+    # Such existing ownership stays valid; a different account cannot read it.
+    summary = owned_summary(request.user, id)
+    if summary is None:
+        return Response({'errors': 'SummaryNotFound', 'message': 'This summary was not found in your library.', 'status': 'error'}, status=404)
+    return Response({'data': summary, 'errors': '', 'message': 'success', 'status': 'success'})
+
+
 @ratelimit(key='ip', rate='15/1d')
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -338,28 +295,17 @@ def get_user_extracted_books(request):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def delete_user_extracted_books(request):
-    data = request.data
-    book_id = data['book_id']
-    try:
-        get_book = UserExtractedBooks.objects.filter(user=request.user, book_id=book_id)
-        for book in get_book:
-            print("BOOK GOTTEN")
-            book.delete()
-            # book.save()
-        return Response({   
-            "message":"success",
-            "status": status.HTTP_200_OK,
-            }, status=status.HTTP_200_OK)
-            
-    except Exception as e:
-        return Response(
-            {
-                "message": f"Error loading books: {str(e)}",
-                "status": status.HTTP_400_BAD_REQUEST,
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
+    from django.db import transaction
+    from account.models import User
+    from .summary_jobs import remove_summary_job
+    book_id = request.data.get('book_id')
+    if not isinstance(book_id, str) or not book_id:
+        return Response({'errors': 'InvalidBook', 'message': 'Choose a book.', 'status': 'error'}, status=400)
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=request.user.pk)
+        remove_summary_job(request.user, book_id)
+        UserExtractedBooks.objects.filter(user=request.user, book_id=book_id).delete()
+    return Response({'message': 'success', 'status': 200})
 
 
 @ratelimit(key='ip', rate='40/60m')

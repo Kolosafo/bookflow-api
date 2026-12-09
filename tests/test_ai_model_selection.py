@@ -40,6 +40,7 @@ class ProviderModelTests(unittest.TestCase):
             'keypoints_prompt': lambda title, author: f'{title} by {author}',
             'book_search_prompt': lambda title, author: f'{title} by {author}',
             'BookAnalysisResponse': schema, 'BookSearchResponseFormat': schema,
+            'types': SimpleNamespace(HttpOptions=lambda **kwargs: kwargs, HttpRetryOptions=lambda **kwargs: kwargs),
         }
         module = load_functions('books/gemini.py', namespace)
         module['generate_summary_keypoints']('Public domain book', 'Public author')

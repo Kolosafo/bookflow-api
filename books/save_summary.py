@@ -1,6 +1,6 @@
 from .models import MainArgument, Framework, FrameworkComponent, KeyInsight, ImplementationGuide, ImplementationStep, ImplementationMeta, OnePageSummary, BookAnalysisResponse
 
-def save_book_analysis(data, title, author, book_id):
+def save_book_analysis(data, title, author, book_id, *, raise_errors=False):
     """
     View to save book analysis data into BookAnalysisResponse model.
     
@@ -103,7 +103,9 @@ def save_book_analysis(data, title, author, book_id):
         
         
         
-    except Exception as E:
-        print("NO SAVER: ", E)
+        return book_analysis
+    except Exception:
+        if raise_errors:
+            raise
         return None
 

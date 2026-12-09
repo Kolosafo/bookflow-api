@@ -16,10 +16,13 @@ class BooksConfig(AppConfig):
         # Only start the scheduler if this is not a management command
         # and not during migrations
         import sys
+        import os
 
         # Retention preview/apply must not start unrelated DB-backed jobs.
         if ('migrate' not in sys.argv and 'collectstatic' not in sys.argv
-                and 'scheduler' not in sys.argv and 'purge_support_retention' not in sys.argv):
+                and 'scheduler' not in sys.argv and 'purge_support_retention' not in sys.argv
+                and 'run_summary_worker' not in sys.argv
+                and os.environ.get('BOOKFLOW_SUMMARY_PROVIDER_CHILD') != '1'):
             try:
                 from .scheduler import scheduler
 

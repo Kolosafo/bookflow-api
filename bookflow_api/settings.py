@@ -319,3 +319,7 @@ LOGGING = {
         },
     },
 }
+
+# Enable only after migrations and the dedicated summary worker are healthy.
+SUMMARY_JOBS_ENABLED = os.environ.get("SUMMARY_JOBS_ENABLED", "false").lower() == "true"
+SUMMARY_PUSH_ENABLED = os.environ.get("SUMMARY_PUSH_ENABLED", "false").lower() == "true"

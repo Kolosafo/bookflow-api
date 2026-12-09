@@ -1,6 +1,7 @@
 from django.urls import path
 from . import views
 from . import reading_goal_views
+from . import summary_job_views
 from .chat_ai import views as chat_views
 from django.conf import settings
 from django.conf.urls.static import static
@@ -8,6 +9,8 @@ from django.conf.urls.static import static
 
 app_name = 'books'
 urlpatterns = [
+    path('summary-jobs/', summary_job_views.summary_jobs, name='summary_jobs'),
+    path('summary-jobs/<uuid:job_id>/', summary_job_views.summary_job_detail, name='summary_job_detail'),
     path('goals/', reading_goal_views.current_goal, name='reading_goal'),
     path('goals/completions/', reading_goal_views.completions, name='book_completions'),
     path('goals/completions/<path:book_id>/', reading_goal_views.undo_completion, name='undo_book_completion'),

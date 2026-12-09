@@ -35,6 +35,8 @@ def generate_summary_keypoints(book_title, author):
         model=GEMINI_MODEL,
         contents=add_content(book_title, author),
         config={
+        # One bounded attempt fits inside the durable worker's 300-second lease.
+        "http_options": types.HttpOptions(timeout=180_000, retry_options=types.HttpRetryOptions(attempts=1)),
         "response_mime_type": "application/json",
         "response_schema": BookAnalysisResponse,
     },
